@@ -400,7 +400,7 @@ class BrainIndex:
     # -- indexing --------------------------------------------------------------------
 
     def reindex(self, *, embed_vectors: bool = False) -> dict[str, int | str | list[str]]:
-        """Bring the index in line with Notes/ and Inbox/.
+        """Bring the index in line with the approved folders and Inbox/.
 
         Only touches the embedder when `embed_vectors` is true; otherwise new chunks are
         stored without vectors and EmbeddingWorker (or `embed_pending`) fills them in.
@@ -416,6 +416,7 @@ class BrainIndex:
         warnings: list[str] = []
         embedding_model = getattr(self.embedder, "model", "disabled")
         with self._connect() as db:
+            self._follow_moves(db, existing, notes, present_paths)
             for path in set(existing) - present_paths:
                 self._delete_node(db, existing[path]["id"])
             deleted = len(set(existing) - present_paths)
@@ -860,8 +861,44 @@ class BrainIndex:
             )
             return [dict(row) for row in rows]
 
+    @staticmethod
+    def _follow_moves(
+        db: sqlite3.Connection,
+        existing: dict[str, dict],
+        notes: dict[str, dict],
+        present_paths: set[str],
+    ) -> None:
+        """Re-point a node whose file moved unchanged, so its chunks and vectors survive.
+
+        A path is new when it is scanned but unknown, and vanished when it is known but no
+        longer present. A new path with the same id and content hash as a vanished one is
+        the same note under another folder: only the path (and the folder-derived status)
+        changes. Re-embedding every note after a layout migration would drop vector search
+        until the embedder caught up.
+        """
+        vanished = {
+            (row["id"], row["content_hash"]): path
+            for path, row in existing.items()
+            if path not in present_paths
+        }
+        for path in sorted(notes):
+            if path in existing:
+                continue
+            old_path = vanished.pop((notes[path]["id"], notes[path]["content_hash"]), None)
+            if old_path is None:
+                continue
+            db.execute(
+                "UPDATE nodes SET path=?,status=?,mtime_ns=?,file_size=?,ctime_ns=?,inode=? WHERE path=?",
+                (
+                    path, notes[path]["status"], notes[path]["mtime_ns"], notes[path]["file_size"],
+                    notes[path]["ctime_ns"], notes[path]["inode"], old_path,
+                ),
+            )
+            existing[path] = {**existing.pop(old_path), "path": path, "status": notes[path]["status"]}
+            present_paths.add(path)
+
     def _scan_notes(self, existing: dict[str, dict]) -> tuple[dict[str, dict], set[str]]:
-        """Read changed notes from Notes/ and Inbox/ only.
+        """Read changed notes from the approved folders and Inbox/ only.
 
         Directory traversal still detects additions, moves, and deletions, but unchanged
         Markdown is not opened on every request. File stat metadata is only a fast

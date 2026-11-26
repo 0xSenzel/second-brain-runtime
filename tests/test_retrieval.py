@@ -424,3 +424,54 @@ def test_json_vector_roundtrip_uses_expected_shape(vault: Path) -> None:
     with sqlite3.connect(index.db_path) as db:
         vector = json.loads(db.execute("SELECT vector FROM chunks").fetchone()[0])
     assert len(vector) == 32
+
+
+def test_a_note_under_a_domain_type_folder_is_indexed_as_approved_and_a_stray_notes_folder_is_not(
+    vault: Path,
+) -> None:
+    write_note(vault, "Nested", folder="Personal/Essays", details="nested approved text")
+    write_note(vault, "Stray", folder="Notes", details="stray text")
+    index = BrainIndex(vault)
+
+    result = index.reindex()
+
+    assert (result["approved_notes"], result["inbox_notes"]) == (1, 0)
+    assert [hit.status for hit in index.search("nested approved")] == ["approved"]
+    assert index.search("stray") == []
+
+
+def test_moving_a_note_between_folders_keeps_its_vectors_without_calling_the_embedder(vault: Path) -> None:
+    old = write_note(vault, "Mover", details="Local semantic retrieval for movers. " * 40)
+    write_note(vault, "Stayer", details="Another note that stays put.")
+    embedder = CountingEmbedder()
+    index = BrainIndex(vault, embedder=embedder)
+    index.reindex(embed_vectors=True)
+    before = index.vector_stats()
+    calls = embedder.calls
+    assert before["embedded"] == before["chunks"] > 0
+
+    (vault / "Personal/Essays").mkdir(parents=True)
+    old.rename(vault / "Personal/Essays" / "Mover.md")
+    index.reindex()
+
+    after = index.vector_stats()
+    assert embedder.calls == calls
+    assert (after["chunks"], after["embedded"]) == (before["chunks"], before["embedded"])
+    hit = index.search("movers semantic")[0]
+    assert hit.path == "Personal/Essays/Mover.md" and hit.status == "approved"
+    assert index.pending_chunks() == []
+
+
+def test_a_moved_note_that_also_changed_is_reindexed_not_paired(vault: Path) -> None:
+    old = write_note(vault, "Mover", details="original text")
+    index = BrainIndex(vault, embedder=TinyEmbedder())
+    index.reindex(embed_vectors=True)
+
+    (vault / "Personal/Essays").mkdir(parents=True)
+    new = vault / "Personal/Essays" / "Mover.md"
+    new.write_text(old.read_text().replace("original text", "edited text"))
+    old.unlink()
+    index.reindex()
+
+    assert index.search("edited")[0].path == "Personal/Essays/Mover.md"
+    assert len(index.pending_chunks()) > 0
