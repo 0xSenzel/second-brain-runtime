@@ -29,6 +29,7 @@ from .models import (
     SOURCES_FOLDER,
     STATUS_APPROVED,
     TAG_RE,
+    approved_folder,
 )
 from .notes import parse_note, parse_sections
 from .vaultio import approved_files
@@ -137,6 +138,22 @@ def lint_note(metadata: dict[str, Any], *, summary: str, registered_tags: set[st
     return problems
 
 
+def _folder_problems(vault: Path, path: Path, metadata: dict[str, Any]) -> list[str]:
+    """An approved note must sit in `<Domain>/<Type>/` for its own frontmatter.
+
+    Frontmatter wins: the folder is the thing to repair (`brain relocate`). An unreadable
+    domain or type is already reported by the approval rules, so it adds nothing here.
+    """
+    try:
+        expected = approved_folder(str(metadata.get("domain") or ""), str(metadata.get("type") or ""))
+    except KeyError:
+        return []
+    actual = path.parent.relative_to(vault).as_posix()
+    if actual == expected:
+        return []
+    return [f"folder {actual} does not match domain/type; expected {expected}"]
+
+
 def _lint_paths(vault: Path, folders: tuple[str, ...]) -> list[Path]:
     paths: list[Path] = []
     for folder in folders:
@@ -170,6 +187,8 @@ def _lint_folder(
         if inbox:
             # An inbox note is expected to be unapproved; only the approval rules matter.
             problems = [problem for problem in problems if not problem.startswith("status is")]
+        else:
+            problems += _folder_problems(vault, path, metadata)
         if problems:
             bad += 1
             findings.append({"path": relative, "problems": problems})

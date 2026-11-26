@@ -350,7 +350,7 @@ class DeleteWorkflow:
                     self._code_block(base64.b64decode(item["base64"]).decode("utf-8")),
                     "",
                 ]
-        lines += ["## Map changes", "", "Maps are regenerated from tags after the note leaves Notes/.", ""]
+        lines += ["## Map changes", "", "Maps are regenerated from tags after the note is archived.", ""]
         for item in proposal["maps"]:
             lines += [
                 f"### `{item['path']}` (SHA-256 `{item['hash']}`)",

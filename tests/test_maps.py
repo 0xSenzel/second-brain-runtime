@@ -99,3 +99,25 @@ def test_review_base_is_created_once_in_a_fresh_vault(tmp_path: Path) -> None:
     base.write_text("user edited\n")
     BrainService(vault)
     assert base.read_text() == "user edited\n"
+
+
+def test_a_map_lists_notes_from_every_domain_and_type_folder(tmp_path: Path) -> None:
+    vault = tmp_path / "v"
+    BrainService(vault)
+    _approved(vault, "Tech One", ["ui"], "Tech note.")
+    personal = vault / "Personal" / "Essays" / "Personal One.md"
+    personal.parent.mkdir(parents=True)
+    meta = {"id": "note-personal1", "status": "approved", "type": "essay", "domain": "personal",
+            "title": "Personal One", "tags": ["ui"], "sources": []}
+    text = render_note(meta, summary="Personal note.", body="", connections=[])
+    personal.write_text(text, encoding="utf-8")
+    stray = vault / "Notes" / "Stray.md"
+    stray.parent.mkdir()
+    stray.write_text(render_note({**meta, "id": "note-stray"}, summary="Not here.", body="", connections=[]))
+    path = _map(vault, "UI", ["ui"], "# UI\n")
+
+    maps.regenerate(vault)
+
+    text = path.read_text()
+    assert "- [[Personal One]] — Personal note.\n- [[Tech One]] — Tech note." in text
+    assert "Stray" not in text

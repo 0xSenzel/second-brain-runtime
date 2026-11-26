@@ -92,3 +92,46 @@ def test_lint_flags_a_note_whose_status_is_not_approved(tmp_path: Path) -> None:
     problems = service.validate()["findings"][0]["problems"]
 
     assert any("status is" in problem for problem in problems)
+
+
+def _write_approved(service: BrainService, folder: str, name: str, *, domain: str, note_id: str) -> None:
+    meta = {"id": note_id, "status": "approved", "type": "concept", "domain": domain,
+            "title": name, "tags": ["ui"], "sources": []}
+    path = service.vault / folder / f"{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_note(meta, summary="Fine.", body="", connections=[]), encoding="utf-8")
+
+
+def test_lint_flags_a_note_whose_folder_disagrees_with_its_domain_and_type(tmp_path: Path) -> None:
+    service = BrainService(tmp_path / "vault")
+    service.register_tags(["ui"])
+    _write_approved(service, "Tech/Concepts", "Placed", domain="tech", note_id="note-aaaaaaaaaaaa")
+    _write_approved(service, "Personal/Concepts", "Misplaced", domain="tech", note_id="note-bbbbbbbbbbbb")
+    _write_approved(service, "Tech/Essays", "Wrong Type", domain="tech", note_id="note-cccccccccccc")
+
+    report = service.validate()
+
+    assert report["checked_notes"] == 3 and report["conforming"] == 1
+    folder_findings = {
+        f["path"]: [p for p in f["problems"] if p.startswith("folder ")] for f in report["findings"]
+    }
+    assert folder_findings == {
+        "Personal/Concepts/Misplaced.md": [
+            "folder Personal/Concepts does not match domain/type; expected Tech/Concepts"
+        ],
+        "Tech/Essays/Wrong Type.md": [
+            "folder Tech/Essays does not match domain/type; expected Tech/Concepts"
+        ],
+    }
+    assert "Tech/Concepts/Placed.md" not in folder_findings
+
+
+def test_lint_does_not_add_a_folder_finding_for_an_unreadable_domain(tmp_path: Path) -> None:
+    service = BrainService(tmp_path / "vault")
+    service.register_tags(["ui"])
+    _write_approved(service, "Tech/Concepts", "Odd", domain="work", note_id="note-aaaaaaaaaaaa")
+
+    problems = service.validate()["findings"][0]["problems"]
+
+    assert any("domain" in problem for problem in problems)
+    assert not any(problem.startswith("folder ") for problem in problems)

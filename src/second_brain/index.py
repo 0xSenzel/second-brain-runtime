@@ -431,7 +431,7 @@ class BrainIndex:
                     continue
                 if old:
                     self._delete_node(db, old["id"])
-                # An id can move between paths (approval moves Inbox/ -> Notes/).
+                # An id can move between paths (approval moves Inbox/ -> <Domain>/<Type>/).
                 clash = db.execute("SELECT id FROM nodes WHERE id=?", (note["id"],)).fetchone()
                 if clash:
                     self._delete_node(db, note["id"])
@@ -762,7 +762,7 @@ class BrainIndex:
     def read_note(
         self, note_id: str, *, section: str = "", max_chars: int = 12000, include_inbox: bool = True
     ) -> dict:
-        """Read one exact note from Notes/ (or Inbox/) by its frontmatter ID.
+        """Read one exact note from an approved folder (or Inbox/) by its frontmatter ID.
 
         The identifier is matched against frontmatter; it is never interpreted as a
         filesystem path.

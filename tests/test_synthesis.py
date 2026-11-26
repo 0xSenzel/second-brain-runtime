@@ -116,3 +116,22 @@ def test_report_ignores_failing_vector_callable(tmp_path: Path) -> None:
     assert synthesis.report(FakeService(tmp_path), None, similar_pairs=broken, now=NOW)[
         "likely_duplicates"
     ] == []
+
+
+def test_report_counts_notes_nested_in_domain_type_folders(tmp_path: Path) -> None:
+    vault = tmp_path
+    note(vault, "Tech Note", tags="[busy]")
+    essay = (
+        "---\nstatus: approved\nid: note-deep\ntitle: Deep Essay\n"
+        "updated: 2025-01-01T00:00:00Z\ntags: [busy]\n---\n"
+    )
+    write(vault / "Personal" / "Essays" / "Deep Essay.md", essay + "# Deep Essay\n")
+    flat = "---\nstatus: approved\nid: note-flat\ntitle: Old Flat\nupdated: 2025-01-01T00:00:00Z\n---\n"
+    write(vault / "Notes" / "Old Flat.md", flat + "# Old Flat\n")
+    service = FakeService(vault)
+
+    result = synthesis.report(service, None, now=NOW)
+
+    assert {"note": "Deep Essay", "age_days": 683} in result["stale_notes"]
+    assert "Deep Essay" in result["notes_without_links_or_map"]
+    assert all(item["note"] != "Old Flat" for item in result["stale_notes"])

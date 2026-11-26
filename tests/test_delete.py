@@ -154,3 +154,21 @@ def test_delete_is_journaled_in_git(tmp_path: Path) -> None:
     ).stdout
     assert "Archive Delete Me" in shown
     assert "D\tTech/Concepts/Delete Me.md" in shown and "A\tArchive/Notes/Delete Me.md" in shown
+
+
+def test_a_note_in_another_domain_and_type_folder_is_found_and_archived_flat(service: BrainService) -> None:
+    captured = service.capture(
+        content="Personal essay source", title="My Essay", summary="An essay.", body="Body.",
+        note_type="essay", domain="personal", tags=["delete-test"],
+    )
+    approved = service.approve(captured.note_id, content_sha=captured.content_sha)
+    workflow = DeleteWorkflow(service.vault)
+    assert approved.note_path == "Personal/Essays/My Essay.md"
+
+    proposal = workflow.prepare(captured.note_id, reason="obsolete")
+    assert proposal["note_path"] == "Personal/Essays/My Essay.md"
+    result = workflow.commit(proposal["proposal_id"])
+
+    assert result["archive_path"] == "Archive/Notes/My Essay.md"
+    assert (service.vault / "Archive/Notes/My Essay.md").is_file()
+    assert not (service.vault / "Personal/Essays/My Essay.md").exists()

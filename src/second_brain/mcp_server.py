@@ -122,7 +122,7 @@ def brain_report(stale_days: int = 180) -> str:
 
 @mcp.tool()
 def brain_validate() -> str:
-    """Lint Notes/ and Inbox/ against the structural rules. Report; do not repair unasked."""
+    """Lint approved notes and Inbox/ against the structural rules. Report; do not repair unasked."""
     return _json(_api().validate())
 
 
