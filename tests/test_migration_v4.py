@@ -412,3 +412,18 @@ def test_failed_apply_rolls_back(vault: Path, monkeypatch):
         migrate_v4.apply(result)
     assert git(vault, "status", "--porcelain") == ""
     assert (vault / "Tech/Notes/Dup.md").exists() and not (vault / "Notes").exists()
+
+
+def test_migration_stays_on_schema_4_after_the_current_schema_moves_on(vault: Path, monkeypatch):
+    """migrate-v4 is history: it must not stamp whatever schema the runtime has since reached."""
+    from second_brain import models
+
+    monkeypatch.setattr(models, "SCHEMA_VERSION", 5)
+    monkeypatch.setattr(migrate_v4, "SCHEMA_VERSION", 5, raising=False)
+    result = migrate_v4.apply(migrate_v4.plan(vault, tag_map=TAG_MAP, map_tags=MAP_TAGS))
+    assert result["applied"]
+    stamp = json.loads((vault / ".brain-schema.json").read_text())
+    assert stamp["schema_version"] == 4
+    assert (vault / "Notes/Dup.md").exists()
+    assert migrate_v4.plan(vault).message.endswith("nothing to migrate.")
+    assert "already on schema 4" in migrate_v4.plan(vault).message

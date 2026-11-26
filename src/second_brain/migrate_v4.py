@@ -28,8 +28,6 @@ from .models import (
     FOLDER_FOR_TYPE,
     INBOX_FOLDER,
     NOTE_TYPES,
-    NOTES_FOLDER,
-    SCHEMA_VERSION,
     SOURCES_FOLDER,
     STATUS_APPROVED,
     STATUS_INBOX,
@@ -40,6 +38,10 @@ from .models import (
 )
 
 FROM_SCHEMA = 3
+# This migration is history. It writes the schema 4 layout and stamps 4 even after the
+# runtime moves on, so a later `migrate-v5` can pick the vault up from there.
+TO_SCHEMA = 4
+V4_NOTES_FOLDER = "Notes"
 COMMIT_MESSAGE = "Migrate vault to schema 4"
 GENERATED_START = "<!-- brain:generated:start -->"
 GENERATED_END = "<!-- brain:generated:end -->"
@@ -281,7 +283,7 @@ def plan(vault: str | Path, *, tag_map: Any = None, map_tags: Any = None) -> Mig
     result = MigrationPlan(vault=str(root))
     head = _git(root, "rev-parse", "HEAD")
     result.head = head.stdout.strip() if head.returncode == 0 else None
-    if stamp is not None and stamp >= SCHEMA_VERSION:
+    if stamp is not None and stamp >= TO_SCHEMA:
         result.message = f"Vault is already on schema {stamp}; nothing to migrate."
         return result
     if stamp != FROM_SCHEMA:
@@ -341,7 +343,7 @@ class _Planner:
         self.archive_reviews()
         self.cleanup_old_trees()
         self.out.stamp = {
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": TO_SCHEMA,
             "domains": sorted(DOMAINS),
             "note_types": sorted(NOTE_TYPES),
         }
@@ -411,7 +413,7 @@ class _Planner:
         taken = {
             Path(rel).stem.casefold()
             for rel in self.files
-            if rel.startswith(f"{NOTES_FOLDER}/") and rel.count("/") == 1
+            if rel.startswith(f"{V4_NOTES_FOLDER}/") and rel.count("/") == 1
         }
         by_stem: dict[str, list[_Note]] = {}
         for note in self.notes:
@@ -440,7 +442,7 @@ class _Planner:
         for note in self.notes:
             self.path_links[note.old_path.removesuffix(".md")] = note.new_stem
             self.out.moves.append(
-                {"from": note.old_path, "to": f"{NOTES_FOLDER}/{note.new_stem}.md", "id": note.fm["id"]}
+                {"from": note.old_path, "to": f"{V4_NOTES_FOLDER}/{note.new_stem}.md", "id": note.fm["id"]}
             )
 
     def attach_sources(self) -> None:
@@ -564,9 +566,9 @@ class _Planner:
             body = self.rewrite_links(
                 _rewrite_source_section(note.body, note.sources),
                 note.domain,
-                f"{NOTES_FOLDER}/{note.new_stem}.md",
+                f"{V4_NOTES_FOLDER}/{note.new_stem}.md",
             )
-            destination = f"{NOTES_FOLDER}/{note.new_stem}.md"
+            destination = f"{V4_NOTES_FOLDER}/{note.new_stem}.md"
             self.ops.writes[destination] = _dump(new_fm, body)
             self.ops.deletes.append(note.old_path)
             self.out.note_changes.append(
