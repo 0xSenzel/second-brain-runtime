@@ -13,12 +13,12 @@ import yaml
 
 from . import maps
 from .models import (
+    APPROVED_ROOTS,
     ARCHIVE_FOLDER,
     DOMAINS,
     INBOX_FOLDER,
     MAPS_FOLDER,
     NOTE_TYPES,
-    NOTES_FOLDER,
     SCHEMA_VERSION,
     SOURCES_FOLDER,
     STATUS_APPROVED,
@@ -34,6 +34,7 @@ from .models import (
     InboxItem,
     SchemaMismatch,
     ValidationError,
+    approved_folder,
     normalize_tag,
     validate_domain,
     validate_note_type,
@@ -57,7 +58,7 @@ ARCHIVE_RECEIPTS = f"{ARCHIVE_FOLDER}/Receipts"
 
 VAULT_FOLDERS = (
     INBOX_FOLDER,
-    NOTES_FOLDER,
+    *APPROVED_ROOTS,
     SOURCES_FOLDER,
     MAPS_FOLDER,
     ARCHIVE_INBOX,
@@ -68,9 +69,10 @@ VAULT_FOLDERS = (
     "Templates",
 )
 
-# Top-level folders schema 3 used. Reported by `doctor` when they still hold notes, so an
-# unmigrated vault is visible; never removed, because they may hold the user's notes.
-LEGACY_FOLDERS = ("Personal", "Tech", "Reviews")
+# Top-level folders earlier schemas used. Reported by `doctor` when they still hold notes, so
+# an unmigrated vault is visible; never removed, because they may hold the user's notes.
+# `Personal/` and `Tech/` are schema 5's own approved roots, so they are not listed.
+LEGACY_FOLDERS = ("Notes", "Reviews")
 
 TAG_REGISTRY_HEADING = "## Registered tags"
 PROVENANCE_KEYS = ("source_url", "source_kind", "source_creator")
@@ -105,8 +107,8 @@ class BrainService:
         """Bring the vault to the layout this code expects, if it is ours to change.
 
         The schema is read first and nothing is created when it disagrees. Folders are only
-        ever created here, never removed: the old startup cleanup of "retired" folders
-        listed `Notes`, which schema 4 uses for approved notes.
+        ever created here, never removed, so a leftover `Notes/` is reported, not recreated
+        or deleted. Type folders under the domain roots are created on first use.
         """
         self.vault.mkdir(parents=True, exist_ok=True)
         self._check_schema()
@@ -156,7 +158,7 @@ class BrainService:
         if raw < SCHEMA_VERSION:
             self._schema_mismatch = (
                 f"This vault is on an older schema ({raw}); this code produces "
-                f"{SCHEMA_VERSION}. Run `brain migrate-v4` before saving, so new notes do "
+                f"{SCHEMA_VERSION}. Run `brain migrate-v{raw + 1}` before saving, so new notes do "
                 "not land in a layout the existing ones do not use."
             )
             return
@@ -225,6 +227,26 @@ class BrainService:
             count += 1
         return candidate
 
+    def _approved_notes(self) -> list[tuple[Path, dict[str, Any], str]]:
+        """Every approved note, from every `<Domain>/` root."""
+        found: list[tuple[Path, dict[str, Any], str]] = []
+        for root in APPROVED_ROOTS:
+            found.extend(self._notes_in(root))
+        return found
+
+    def _free_approved_path(self, folder: str, stem: str) -> Path:
+        """`<folder>/<stem>.md`, or `<stem> (2)` and so on until no approved note uses the stem.
+
+        Wikilinks, map entries and `distilled_note` all name a note by its stem, so the stem
+        must be unique across every approved folder, compared case-insensitively.
+        """
+        taken = {path.stem.casefold() for path, _, _ in self._approved_notes()}
+        candidate, count = stem, 2
+        while candidate.casefold() in taken:
+            candidate = f"{stem} ({count})"
+            count += 1
+        return self.vault / folder / f"{candidate}.md"
+
     def _notes_in(self, folder: str) -> list[tuple[Path, dict[str, Any], str]]:
         found: list[tuple[Path, dict[str, Any], str]] = []
         root = self.vault / folder
@@ -238,20 +260,19 @@ class BrainService:
             found.append((path, metadata, body))
         return found
 
-    def _find_by_id(self, folder: str, note_id: str) -> tuple[Path, dict[str, Any], str]:
-        for path, metadata, body in self._notes_in(folder):
+    def _find_approved(self, note_id: str) -> tuple[Path, dict[str, Any], str]:
+        for path, metadata, body in self._approved_notes():
             if metadata.get("id") == note_id:
                 return path, metadata, body
-        raise KeyError(f"Unknown note id in {folder}/: {note_id}")
+        raise KeyError(f"Unknown approved note id: {note_id}")
 
     def _listed_sources(self, *, excluding: Path | None = None) -> set[str]:
-        """Source stems any note in Notes/ or Inbox/ still lists."""
+        """Source stems any approved note or Inbox/ note still lists."""
         listed: set[str] = set()
-        for folder in (NOTES_FOLDER, INBOX_FOLDER):
-            for path, metadata, _ in self._notes_in(folder):
-                if excluding is not None and path == excluding:
-                    continue
-                listed.update(_link_stem(link) for link in metadata.get("sources") or [])
+        for path, metadata, _ in [*self._approved_notes(), *self._notes_in(INBOX_FOLDER)]:
+            if excluding is not None and path == excluding:
+                continue
+            listed.update(_link_stem(link) for link in metadata.get("sources") or [])
         return listed
 
     # -- tag registry ----------------------------------------------------------
@@ -579,7 +600,7 @@ class BrainService:
             return self._promote(path, text)
 
     def _promote(self, path: Path, text: str) -> ApproveResult:
-        """Move a validated inbox note into Notes/. The caller holds the lock."""
+        """Move a validated inbox note to `<Domain>/<Type>/`. The caller holds the lock."""
         meta, body = parse_note(text)
         summary, details, connections = parse_sections(body)
         now = utc_now()
@@ -587,20 +608,27 @@ class BrainService:
         tags = [str(tag) for tag in meta.get("tags") or []]
         aliases = [str(alias) for alias in meta.get("aliases") or []]
         old_tags: set[str] = set()
+        moved_from: Path | None = None
         revises = str(meta.get("revises") or "")
 
         if revises:
             try:
-                dest, old, _ = self._find_by_id(NOTES_FOLDER, revises)
+                old_path, old, _ = self._find_approved(revises)
             except KeyError as error:
                 raise ValidationError(f"revises {revises!r}, but no approved note has that id") from error
             old_tags = {str(tag) for tag in old.get("tags") or []}
+            # The stem is kept, so links keep working; the folder follows the new frontmatter.
+            dest = self.vault / approved_folder(meta["domain"], meta["type"]) / old_path.name
+            moved_from = old_path if dest != old_path else None
             note_id, title, created = str(old["id"]), str(old.get("title") or dest.stem), old.get("created")
             sources = _merge((str(link) for link in old.get("sources") or []), inbox_sources)
             aliases = _merge((str(alias) for alias in old.get("aliases") or []), aliases)
             carried = {key: meta.get(key) or old.get(key) for key in PROVENANCE_KEYS}
         else:
-            dest = self._free_path(NOTES_FOLDER, safe_filename(str(meta.get("title") or path.stem)))
+            dest = self._free_approved_path(
+                approved_folder(meta["domain"], meta["type"]),
+                safe_filename(str(meta.get("title") or path.stem)),
+            )
             # The title follows the final file name so `[[title]]` links resolve.
             note_id, title, created = str(meta["id"]), dest.stem, meta.get("created") or now
             sources = inbox_sources
@@ -623,6 +651,8 @@ class BrainService:
         final.update({key: value for key, value in carried.items() if value})
 
         touched = [dest, path]
+        if moved_from is not None:
+            touched.append(moved_from)
         for link in inbox_sources:
             source_path = self.vault / SOURCES_FOLDER / f"{_link_stem(link)}.md"
             if not source_path.is_file():
@@ -635,6 +665,8 @@ class BrainService:
 
         atomic_write(dest, render_note(final, summary=summary, body=details, connections=connections))
         path.unlink()
+        if moved_from is not None:
+            moved_from.unlink()
         changed_maps = maps.regenerate(self.vault, only_tags=set(tags) | old_tags)
         warnings = self._commit(f"Approve {title}", [*touched, *changed_maps])
         return ApproveResult(

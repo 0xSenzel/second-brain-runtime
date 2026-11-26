@@ -30,18 +30,19 @@ def _write_attempts(service: BrainService) -> list:
     ]
 
 
-def test_a_new_vault_is_stamped_and_gets_the_schema_4_folders(tmp_path: Path) -> None:
+def test_a_new_vault_is_stamped_and_gets_the_schema_5_folders(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
     BrainService(vault)
 
     stamp = json.loads((vault / VAULT_SCHEMA_FILE).read_text(encoding="utf-8"))
 
-    assert stamp["schema_version"] == SCHEMA_VERSION == 4
+    assert stamp["schema_version"] == SCHEMA_VERSION == 5
     assert stamp["domains"] == ["personal", "tech"]
     assert "concept" in stamp["note_types"]
-    for folder in ("Inbox", "Notes", "Sources", "Maps", "Views", "Templates",
+    for folder in ("Inbox", "Tech", "Personal", "Sources", "Maps", "Views", "Templates",
                    "Archive/Inbox", "Archive/Notes", "Archive/Sources", "Archive/Receipts"):
         assert (vault / folder).is_dir(), folder
+    assert not (vault / "Notes").exists()
     assert (vault / "Views" / "Review.base").is_file()
 
 
@@ -64,7 +65,7 @@ def test_opening_a_current_vault_does_not_rewrite_the_stamp(tmp_path: Path) -> N
     assert stamp.stat().st_mtime_ns == before
 
 
-@pytest.mark.parametrize("version", [3, SCHEMA_VERSION + 1])
+@pytest.mark.parametrize("version", [3, 4, SCHEMA_VERSION + 1])
 def test_other_schemas_allow_reads_but_block_every_write(tmp_path: Path, version: int) -> None:
     vault = tmp_path / "vault"
     vault.mkdir()
@@ -79,29 +80,45 @@ def test_other_schemas_allow_reads_but_block_every_write(tmp_path: Path, version
     assert service.promote_reviewed() == []
 
 
-def test_a_schema_3_vault_is_told_to_migrate_and_is_left_untouched(tmp_path: Path) -> None:
-    """Schema 3 owns a `Notes/` folder; the old startup cleanup would have removed it."""
+def test_a_schema_4_vault_is_told_to_run_migrate_v5_and_is_left_untouched(tmp_path: Path) -> None:
+    """Schema 4 owns a flat `Notes/` folder; startup must neither remove nor recreate it."""
     vault = tmp_path / "vault"
     (vault / "Notes").mkdir(parents=True)
-    (vault / "Tech" / "Notes").mkdir(parents=True)
-    (vault / "Tech" / "Notes" / "A.md").write_text("---\nid: note-1\n---\n")
+    (vault / "Notes" / "A.md").write_text("---\nid: note-1\n---\n")
     (vault / "Empty" / "Nested").mkdir(parents=True)
-    _stamp(vault, {"schema_version": 3})
+    _stamp(vault, {"schema_version": 4})
 
     service = BrainService(vault)
 
-    assert "brain migrate-v4" in (service.schema_mismatch() or "")
+    assert "brain migrate-v5" in (service.schema_mismatch() or "")
     assert (vault / "Notes").is_dir() and (vault / "Empty" / "Nested").is_dir()
-    assert not (vault / "Inbox").exists()
-    assert service.unmigrated_folders() == ["Tech"]
+    assert not (vault / "Inbox").exists() and not (vault / "Tech").exists()
+    assert service.unmigrated_folders() == ["Notes"]
+    for attempt in _write_attempts(service):
+        with pytest.raises(SchemaMismatch, match="migrate-v5"):
+            attempt()
 
 
-def test_an_empty_notes_folder_is_never_removed_at_startup(tmp_path: Path) -> None:
+def test_a_schema_3_vault_is_told_to_run_migrate_v4(tmp_path: Path) -> None:
     vault = tmp_path / "vault"
-    BrainService(vault)
+    vault.mkdir()
+    _stamp(vault, {"schema_version": 3})
+
+    assert "brain migrate-v4" in (BrainService(vault).schema_mismatch() or "")
+
+
+def test_startup_never_recreates_notes_and_does_not_report_the_new_folders(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    service = BrainService(vault)
+    (vault / "Tech" / "Concepts").mkdir()
+    (vault / "Tech" / "Concepts" / "A.md").write_text("---\nid: note-1\n---\n")
     BrainService(vault)
 
-    assert (vault / "Notes").is_dir()
+    assert not (vault / "Notes").exists()
+    assert service.unmigrated_folders() == []
+    (vault / "Notes").mkdir()
+    (vault / "Notes" / "Stray.md").write_text("---\nid: note-2\n---\n")
+    assert service.unmigrated_folders() == ["Notes"]
 
 
 def test_an_unreadable_stamp_blocks_writes(tmp_path: Path) -> None:

@@ -17,9 +17,21 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from .models import APPROVED_ROOTS
+
 LOCK_FILE = ".second-brain/write.lock"
 
 _GIT_IDENTITY = ("-c", "user.name=second-brain", "-c", "user.email=second-brain@localhost")
+
+
+def approved_files(vault: Path, roots: Iterable[str] = APPROVED_ROOTS) -> list[Path]:
+    """Every Markdown file under the approved roots (`Tech/`, `Personal/`), sorted."""
+    found: list[Path] = []
+    for root in roots:
+        folder = Path(vault) / root
+        if folder.is_dir() and not folder.is_symlink():
+            found.extend(folder.rglob("*.md"))
+    return sorted(found)
 
 
 def atomic_write(path: Path, text: str) -> None:

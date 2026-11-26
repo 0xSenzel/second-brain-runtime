@@ -1,7 +1,7 @@
 """Read-only summaries of the vault: the inbox digest and the maintenance report.
 
 Nothing here writes. The report reads approved notes straight from the vault folder
-(`Notes/`, `Maps/`, `Sources/`) because the service contract has no "list approved
+(`<Domain>/<Type>/`, `Maps/`, `Sources/`) because the service contract has no "list approved
 notes" method, and a report must not depend on index internals.
 """
 
@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .models import APPROVED_ROOTS
 
 DIGEST_LIMIT = 3500
 INBOX_STALE_DAYS = 14
@@ -109,11 +111,11 @@ def render_digest(data: dict[str, Any], *, limit: int = DIGEST_LIMIT) -> str:
 # -- report ---------------------------------------------------------------------------
 
 
-def _read_notes(folder: Path) -> list[dict[str, Any]]:
+def _read_notes(folder: Path, *, recursive: bool = False) -> list[dict[str, Any]]:
     notes = []
     if not folder.is_dir():
         return notes
-    for path in sorted(folder.glob("*.md")):
+    for path in sorted(folder.rglob("*.md") if recursive else folder.glob("*.md")):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
@@ -153,7 +155,11 @@ def report(
     """Maintenance findings. Reports only; it changes nothing."""
     now = now or datetime.now(UTC)
     vault = Path(service.vault)
-    notes = _read_notes(vault / "Notes")
+    notes = [
+        item
+        for root in APPROVED_ROOTS
+        for item in _read_notes(vault / root, recursive=True)
+    ]
     maps = _read_notes(vault / "Maps")
     maps = [item for item in maps if item["meta"].get("type") == "map"]
     by_id = {str(item["meta"].get("id", "")): item for item in notes if item["meta"].get("id")}

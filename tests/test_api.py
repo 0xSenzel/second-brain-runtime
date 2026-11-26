@@ -74,7 +74,7 @@ def test_approve_requires_explicit_approval_and_matching_sha(tmp_path: Path) -> 
     result = api.approve("note-aaaaaaaaaaaa", "sha-1", approved=True)
 
     assert result["status"] == "approved"
-    assert result["note_path"] == "Notes/Example.md"
+    assert result["note_path"] == "Tech/Concepts/Example.md"
     assert result["obsidian_uri"].startswith("obsidian://open?")
     assert "approve" in service.names()
     assert any(name == "reindex" for name, _, _ in index.calls)
@@ -225,7 +225,7 @@ def test_doctor_reports_modes_and_reachability(tmp_path: Path) -> None:
     assert report["approval"] == "human"
     assert report["ollama_reachable"] is False
     assert report["git_journal"]["vault_is_repository"] is False
-    assert report["schema_version"] == 4
+    assert report["schema_version"] == 5
 
 
 def test_invalid_mode_is_rejected(tmp_path: Path) -> None:
@@ -235,13 +235,13 @@ def test_invalid_mode_is_rejected(tmp_path: Path) -> None:
 
 def test_open_returns_uri_without_launching_an_application(tmp_path: Path) -> None:
     api, _, _ = make_api(tmp_path / "My Brain")
-    result = api.open_note("Notes/Example.md")
+    result = api.open_note("Tech/Concepts/Example.md")
     assert "vault=My%20Brain" in result["obsidian_uri"]
-    assert "file=Notes%2FExample.md" in result["obsidian_uri"]
+    assert "file=Tech%2FConcepts%2FExample.md" in result["obsidian_uri"]
 
 
 def test_digest_and_report_use_synthesis(tmp_path: Path) -> None:
-    (tmp_path / "Notes").mkdir()
+    (tmp_path / "Tech").mkdir()
     api, _, _ = make_api(tmp_path)
     assert api.digest()["inbox_count"] == 1
     assert "text" in api.digest()

@@ -19,18 +19,19 @@ from typing import Any
 import yaml
 
 from .models import (
+    APPROVED_ROOTS,
     DOMAINS,
     INBOX_FOLDER,
     MAX_SUMMARY,
     MAX_TAGS,
     MIN_TAGS,
     NOTE_TYPES,
-    NOTES_FOLDER,
     SOURCES_FOLDER,
     STATUS_APPROVED,
     TAG_RE,
 )
 from .notes import parse_note, parse_sections
+from .vaultio import approved_files
 
 
 def _fields(item: Any) -> dict[str, Any]:
@@ -53,10 +54,7 @@ def _fields(item: Any) -> dict[str, Any]:
 
 
 def _note_exists(vault: Path, note_id: str) -> bool:
-    root = vault / NOTES_FOLDER
-    if not root.is_dir():
-        return False
-    for path in root.rglob("*.md"):
+    for path in approved_files(vault):
         try:
             metadata, _ = parse_note(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError):
@@ -139,16 +137,23 @@ def lint_note(metadata: dict[str, Any], *, summary: str, registered_tags: set[st
     return problems
 
 
+def _lint_paths(vault: Path, folders: tuple[str, ...]) -> list[Path]:
+    paths: list[Path] = []
+    for folder in folders:
+        root = vault / folder
+        if root.is_dir():
+            paths.extend(root.rglob("*.md"))
+    return sorted(paths)
+
+
 def _lint_folder(
-    vault: Path, folder: str, registered_tags: set[str]
+    vault: Path, folders: tuple[str, ...], registered_tags: set[str]
 ) -> tuple[int, int, list[dict[str, Any]]]:
-    """(checked, conforming, findings) for one folder."""
+    """(checked, conforming, findings) for the Markdown files under `folders`."""
     findings: list[dict[str, Any]] = []
     checked = bad = 0
-    root = vault / folder
-    if not root.is_dir():
-        return 0, 0, findings
-    for path in sorted(root.rglob("*.md")):
+    inbox = folders == (INBOX_FOLDER,)
+    for path in _lint_paths(vault, folders):
         relative = path.relative_to(vault).as_posix()
         try:
             metadata, body = parse_note(path.read_text(encoding="utf-8"))
@@ -162,7 +167,7 @@ def _lint_folder(
         checked += 1
         summary, _, _ = parse_sections(body)
         problems = lint_note(metadata, summary=summary, registered_tags=registered_tags, vault=vault)
-        if folder == INBOX_FOLDER:
+        if inbox:
             # An inbox note is expected to be unapproved; only the approval rules matter.
             problems = [problem for problem in problems if not problem.startswith("status is")]
         if problems:
@@ -172,19 +177,15 @@ def _lint_folder(
 
 
 def orphan_sources(vault: Path) -> list[str]:
-    """Source files that no note in Notes/ or Inbox/ lists in `sources`."""
+    """Source files that no note in an approved folder or Inbox/ lists in `sources`."""
     referenced: set[str] = set()
-    for folder in (NOTES_FOLDER, INBOX_FOLDER):
-        root = vault / folder
-        if not root.is_dir():
+    for path in _lint_paths(vault, (*APPROVED_ROOTS, INBOX_FOLDER)):
+        try:
+            metadata, _ = parse_note(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError):
             continue
-        for path in root.rglob("*.md"):
-            try:
-                metadata, _ = parse_note(path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, yaml.YAMLError):
-                continue
-            for link in metadata.get("sources") or []:
-                referenced.add(str(link).removeprefix("[[").removesuffix("]]").split("|", 1)[0].strip())
+        for link in metadata.get("sources") or []:
+            referenced.add(str(link).removeprefix("[[").removesuffix("]]").split("|", 1)[0].strip())
     root = vault / SOURCES_FOLDER
     if not root.is_dir():
         return []
@@ -202,8 +203,8 @@ def lint_vault(vault: Path, *, registered_tags: set[str]) -> dict:
     not make the approved notes look unhealthy.
     """
     vault = Path(vault)
-    checked, conforming, findings = _lint_folder(vault, NOTES_FOLDER, registered_tags)
-    inbox_checked, _, inbox_findings = _lint_folder(vault, INBOX_FOLDER, registered_tags)
+    checked, conforming, findings = _lint_folder(vault, APPROVED_ROOTS, registered_tags)
+    inbox_checked, _, inbox_findings = _lint_folder(vault, (INBOX_FOLDER,), registered_tags)
     return {
         "checked_notes": checked,
         "conforming": conforming,

@@ -12,8 +12,8 @@ import yaml
 
 from . import maps
 from .models import (
+    APPROVED_ROOTS,
     INBOX_FOLDER,
-    NOTES_FOLDER,
     SOURCES_FOLDER,
     STATUS_APPROVED,
     ValidationError,
@@ -194,22 +194,25 @@ class DeleteWorkflow:
 
     def _find_canonical_note(self, note_id: str) -> tuple[Path, dict[str, Any]]:
         matches: list[tuple[Path, dict[str, Any]]] = []
-        root = self._safe_path(NOTES_FOLDER)
-        if root.is_symlink():
-            raise ValidationError(f"Unsafe canonical note folder: {NOTES_FOLDER}")
-        if root.is_dir():
-            for path in sorted(root.rglob("*.md")):
-                relative = self._relative(path)
-                try:
-                    self._safe_existing_file(relative)
-                except ValidationError as error:
-                    raise ValidationError(f"Unsafe canonical note path: {relative}") from error
-                try:
-                    metadata, _ = read_note(path)
-                except (OSError, UnicodeError, yaml.YAMLError):
-                    continue
-                if isinstance(metadata.get("id"), str) and metadata["id"] == note_id:
-                    matches.append((path, metadata))
+        paths: list[Path] = []
+        for folder in APPROVED_ROOTS:
+            root = self._safe_path(folder)
+            if root.is_symlink():
+                raise ValidationError(f"Unsafe canonical note folder: {folder}")
+            if root.is_dir():
+                paths.extend(root.rglob("*.md"))
+        for path in sorted(paths):
+            relative = self._relative(path)
+            try:
+                self._safe_existing_file(relative)
+            except ValidationError as error:
+                raise ValidationError(f"Unsafe canonical note path: {relative}") from error
+            try:
+                metadata, _ = read_note(path)
+            except (OSError, UnicodeError, yaml.YAMLError):
+                continue
+            if isinstance(metadata.get("id"), str) and metadata["id"] == note_id:
+                matches.append((path, metadata))
         if len(matches) > 1:
             raise ValidationError(f"Ambiguous note ID {note_id!r}: multiple canonical notes match")
         if not matches:
@@ -221,9 +224,9 @@ class DeleteWorkflow:
         return matches[0]
 
     def _other_references(self, note_path: Path) -> set[str]:
-        """Source stems that some other note in Notes/ or Inbox/ still lists."""
+        """Source stems that some other note in an approved folder or Inbox/ still lists."""
         listed: set[str] = set()
-        for folder in (NOTES_FOLDER, INBOX_FOLDER):
+        for folder in (*APPROVED_ROOTS, INBOX_FOLDER):
             root = self._safe_path(folder)
             if not root.is_dir():
                 continue

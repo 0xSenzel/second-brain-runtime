@@ -57,6 +57,7 @@ def approved_folder(domain: str, note_type: str) -> str:
     return f"{DOMAIN_FOLDER[domain]}/{APPROVED_TYPE_FOLDER[note_type]}"
 
 
+
 def folder_for(domain: str, note_type: str) -> str:
     """Schema-3 folder for a note. Used only to read and migrate schema-3 vaults."""
     return f"{DOMAIN_FOLDER[domain]}/{FOLDER_FOR_TYPE[note_type]}"
@@ -71,14 +72,16 @@ def folder_for(domain: str, note_type: str) -> str:
 #       they must not be allowed to write here
 #   4 — folders express lifecycle: Inbox/ Notes/ Sources/ Maps/ Archive/ Views/; type and
 #       domain move to frontmatter, maps are generated from tags, Reviews/ is retired
-SCHEMA_VERSION = 4
+#   5 — approved notes live at <Domain>/<Type>/, derived from frontmatter and enforced
+#       by validation; Notes/ is retired. Inbox/ Sources/ Maps/ Archive/ Views/ stay
+SCHEMA_VERSION = 5
 
-# Schema 4 lifecycle folders. Taxonomy never becomes a path.
+# Lifecycle folders. Inbox, Archive and Views stay at the top level; approved notes live
+# under the domain roots (see approved_folder).
 INBOX_FOLDER = "Inbox"
-NOTES_FOLDER = "Notes"
 ARCHIVE_FOLDER = "Archive"
 VIEWS_FOLDER = "Views"
-INDEXED_FOLDERS = (NOTES_FOLDER, INBOX_FOLDER)
+INDEXED_FOLDERS = (*APPROVED_ROOTS, INBOX_FOLDER)
 
 STATUS_INBOX = "inbox"
 STATUS_APPROVED = "approved"

@@ -51,7 +51,7 @@ def write_note(
     vault: Path,
     title: str,
     *,
-    folder: str = "Notes",
+    folder: str = "Tech/Concepts",
     status: str | None = None,
     summary: str = "",
     details: str = "",
@@ -154,7 +154,7 @@ def test_context_is_cited_budgeted_and_read_only(vault: Path) -> None:
 
     assert bundle["estimated_tokens"] <= 120
     assert "Frontend Design Critique" in bundle["context"]
-    assert "Notes/Frontend Design Critique.md" in bundle["context"]
+    assert "Tech/Concepts/Frontend Design Critique.md" in bundle["context"]
     assert "https://example.com/prompt" in bundle["context"]
     assert before == {path: path.read_bytes() for path in vault.rglob("*.md")}
 
@@ -261,8 +261,8 @@ def test_new_notes_without_vectors_warn_about_partial_coverage(vault: Path) -> N
 
 
 def test_ids_without_frontmatter_ids_can_be_read(vault: Path) -> None:
-    path = vault / "Notes" / "Legacy Note.md"
-    path.parent.mkdir()
+    path = vault / "Tech/Concepts" / "Legacy Note.md"
+    path.parent.mkdir(parents=True)
     path.write_text(
         "---\nstatus: approved\ntype: concept\ndomain: tech\n---\n\n# Legacy Note\n\n## Summary\n\nOld.\n"
     )
@@ -307,8 +307,8 @@ def test_approval_move_keeps_one_node_and_updates_status(vault: Path) -> None:
 
     text = inbox.read_text().replace("status: inbox", "status: approved")
     inbox.unlink()
-    (vault / "Notes").mkdir(exist_ok=True)
-    (vault / "Notes" / "Moving Note.md").write_text(text)
+    (vault / "Tech/Concepts").mkdir(parents=True, exist_ok=True)
+    (vault / "Tech/Concepts" / "Moving Note.md").write_text(text)
     result = index.reindex()
 
     hits = index.search("moving token")
@@ -353,7 +353,7 @@ def test_read_note_resolves_ids_and_marks_truncation(vault: Path) -> None:
     with pytest.raises(KeyError):
         index.read_note("note-source000001")
     with pytest.raises(KeyError):
-        index.read_note("../Notes/Long Note")
+        index.read_note("../Tech/Concepts/Long Note")
 
 
 def test_read_note_rejects_ambiguous_ids(vault: Path) -> None:
@@ -385,9 +385,9 @@ def test_index_skips_unchanged_reads_and_invalidates_on_edit_and_rename(vault: P
     assert reads == ["Cache Note.md"]
     assert index.search("edited tail")
 
-    path.rename(vault / "Notes" / "Renamed Note.md")
+    path.rename(vault / "Tech/Concepts" / "Renamed Note.md")
     index.reindex()
-    assert index.search("cache token")[0].path == "Notes/Renamed Note.md"
+    assert index.search("cache token")[0].path == "Tech/Concepts/Renamed Note.md"
 
 
 def test_stale_index_version_rebuilds_cleanly(vault: Path) -> None:

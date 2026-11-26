@@ -86,7 +86,7 @@ def test_read_tools_return_json(api) -> None:
     assert call("brain_find", {"query": "q"})["results"][0]["title"] == "Hit"
     assert call("brain_inbox", {})["count"] == 1
     assert call("brain_list_tags", {})["tags"][0]["name"] == "ui"
-    assert call("brain_open", {"path": "Notes/A.md"})["obsidian_uri"]
+    assert call("brain_open", {"path": "Tech/Concepts/A.md"})["obsidian_uri"]
     assert call("brain_digest", {})["inbox_count"] == 1
 
 

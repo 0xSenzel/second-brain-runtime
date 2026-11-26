@@ -153,4 +153,4 @@ def test_delete_is_journaled_in_git(tmp_path: Path) -> None:
         cwd=vault, capture_output=True, text=True,
     ).stdout
     assert "Archive Delete Me" in shown
-    assert "D\tNotes/Delete Me.md" in shown and "A\tArchive/Notes/Delete Me.md" in shown
+    assert "D\tTech/Concepts/Delete Me.md" in shown and "A\tArchive/Notes/Delete Me.md" in shown

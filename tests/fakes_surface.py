@@ -78,7 +78,7 @@ class FakeService:
         self._log("approve", note_id, content_sha=content_sha)
         if content_sha != self.get_inbox(note_id).content_sha:
             raise ApprovalMismatch("The note changed after review")
-        return ApproveResult(note_id, "Notes/Example.md")
+        return ApproveResult(note_id, "Tech/Concepts/Example.md")
 
     def discard(self, note_id: str, *, reason: str = "") -> ArchiveResult:
         self._log("discard", note_id, reason=reason)
@@ -114,7 +114,7 @@ class FakeIndex:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple, dict]] = []
-        self.hits: list[dict] = [{"id": "note-1", "title": "Hit", "path": "Notes/Hit.md"}]
+        self.hits: list[dict] = [{"id": "note-1", "title": "Hit", "path": "Tech/Concepts/Hit.md"}]
         self.embedder = None
 
     def reindex(self, *, embed_vectors: bool = False) -> dict:
@@ -127,11 +127,12 @@ class FakeIndex:
 
     def context(self, query: str, **kwargs: Any) -> dict:
         self.calls.append(("context", (query,), kwargs))
-        return {"query": query, "sources": [{"path": "Notes/Hit.md", "unreviewed": False}], "warnings": []}
+        sources = [{"path": "Tech/Concepts/Hit.md", "unreviewed": False}]
+        return {"query": query, "sources": sources, "warnings": []}
 
     def read_note(self, note_id: str, *, section: str = "", max_chars: int = 12000) -> dict:
         self.calls.append(("read_note", (note_id,), {"section": section}))
-        return {"id": note_id, "path": "Notes/Hit.md", "body": "Body"}
+        return {"id": note_id, "path": "Tech/Concepts/Hit.md", "body": "Body"}
 
     def neighbors(self, note_id: str) -> list[dict]:
         return [{"id": "note-2"}]

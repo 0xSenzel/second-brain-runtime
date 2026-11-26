@@ -19,7 +19,7 @@ def note(vault: Path, name: str, **meta: object) -> None:
     for key, value in meta.items():
         lines.append(f"{key}: {value}")
     lines += ["---", f"# {name}", str(body)]
-    write(vault / "Notes" / f"{name}.md", "\n".join(lines))
+    write(vault / "Tech/Concepts" / f"{name}.md", "\n".join(lines))
 
 
 def test_digest_counts_ages_and_warnings(tmp_path: Path) -> None:
@@ -71,7 +71,7 @@ def test_report_finds_duplicates_orphans_unmapped_tags_and_sources(tmp_path: Pat
     write(vault / "Sources" / "s1-used.md", "---\n---\nraw")
     write(vault / "Sources" / "s2-orphan.md", "---\n---\nraw")
     write(
-        vault / "Notes" / "Source User.md",
+        vault / "Tech/Concepts" / "Source User.md",
         "---\nid: note-su\ntitle: Source User\nsources: ['[[s1-used]]']\n---\n",
     )
     write(vault / "Inbox" / "Fresh.md", "---\nstatus: inbox\nsources: ['[[s2-orphan]]']\n---\n")

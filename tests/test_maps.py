@@ -12,7 +12,9 @@ from second_brain.service import BrainService
 def _approved(vault: Path, title: str, tags: list[str], summary: str, status: str = "approved") -> None:
     meta = {"id": f"note-{abs(hash(title)) % 10**8:08x}", "status": status, "type": "concept",
             "domain": "tech", "title": title, "tags": tags, "sources": []}
-    (vault / "Notes" / f"{title}.md").write_text(
+    path = vault / "Tech/Concepts" / f"{title}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
         render_note(meta, summary=summary, body="", connections=[]), encoding="utf-8"
     )
 

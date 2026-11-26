@@ -144,8 +144,8 @@ def test_approval_journals_the_removal_of_the_inbox_file(tmp_path: Path) -> None
         cwd=vault, capture_output=True, text=True,
     ).stdout
     assert "D\tInbox/Frontend Design Critique.md" in shown
-    assert "A\tNotes/Frontend Design Critique.md" in shown
+    assert "A\tTech/Prompts/Frontend Design Critique.md" in shown
     status = subprocess.run(
         ["git", "status", "--porcelain"], cwd=vault, capture_output=True, text=True
     ).stdout
-    assert "Inbox" not in status and "Notes" not in status and "Sources" not in status
+    assert "Inbox" not in status and "Tech" not in status and "Sources" not in status

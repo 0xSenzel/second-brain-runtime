@@ -68,7 +68,7 @@ def test_update_inbox_edits_fields_and_changes_the_sha(service: BrainService) ->
     assert service.get_inbox(result.note_id).summary == "New summary."
 
 
-def test_approve_moves_the_note_into_notes_and_updates_maps(service: BrainService) -> None:
+def test_approve_moves_the_note_into_its_domain_type_folder_and_updates_maps(service: BrainService) -> None:
     (service.vault / "Maps" / "UI.md").write_text(
         dump_note({"type": "map", "title": "UI", "map_tags": ["ui"]}, "# UI\n"), encoding="utf-8"
     )
@@ -76,7 +76,7 @@ def test_approve_moves_the_note_into_notes_and_updates_maps(service: BrainServic
 
     approved = service.approve(result.note_id, content_sha=result.content_sha)
 
-    assert approved.note_path == "Notes/Design Review.md" and not approved.revised
+    assert approved.note_path == "Tech/Prompts/Design Review.md" and not approved.revised
     assert approved.maps_updated == ["UI"]
     assert not (service.vault / result.note_path).exists()
     meta, body = read_note(service.vault / approved.note_path)
@@ -100,7 +100,7 @@ def test_approve_with_a_stale_sha_changes_nothing(service: BrainService) -> None
         service.approve(result.note_id, content_sha=result.content_sha)
 
     assert (service.vault / result.note_path).read_text() == before
-    assert not list((service.vault / "Notes").glob("*.md"))
+    assert not list((service.vault / "Tech" / "Prompts").glob("*.md"))
 
 
 def test_approve_refuses_an_invalid_note_and_leaves_it_untouched(service: BrainService) -> None:
@@ -120,7 +120,7 @@ def test_plain_approval_with_a_title_clash_gets_a_suffix(service: BrainService) 
 
     approved = service.approve(second.note_id, content_sha=second.content_sha)
 
-    assert approved.note_path == "Notes/Design Review (2).md"
+    assert approved.note_path == "Tech/Prompts/Design Review (2).md"
     assert read_note(service.vault / approved.note_path)[0]["title"] == "Design Review (2)"
 
 
@@ -141,7 +141,7 @@ def test_revising_twice_keeps_one_note_its_created_date_and_every_source(service
         assert result.revised and result.note_path == approved.note_path
         sources.append(revision.source_path)
 
-    notes = list((service.vault / "Notes").glob("*.md"))
+    notes = list((service.vault / "Tech" / "Prompts").glob("*.md"))
     assert notes == [service.vault / approved.note_path]
     meta, body = read_note(notes[0])
     assert meta["id"] == original["id"] and meta["created"] == original["created"]
@@ -206,7 +206,7 @@ def test_promote_reviewed_promotes_a_note_a_human_marked_approved(service: Brain
     outcomes = service.promote_reviewed()
 
     assert len(outcomes) == 1 and isinstance(outcomes[0], ApproveResult)
-    assert outcomes[0].note_path == "Notes/Design Review.md"
+    assert outcomes[0].note_path == "Tech/Prompts/Design Review.md"
     assert not (service.vault / result.note_path).exists()
     assert read_note(service.vault / outcomes[0].note_path)[0]["status"] == "approved"
     assert service.promote_reviewed() == []
@@ -222,7 +222,7 @@ def test_promote_reviewed_returns_an_invalid_note_to_the_inbox_with_reasons(serv
     meta, _ = read_note(service.vault / result.note_path)
     assert meta["status"] == "inbox"
     assert any("not registered" in problem for problem in meta["review_problems"])
-    assert not list((service.vault / "Notes").glob("*.md"))
+    assert not list((service.vault / "Tech" / "Prompts").glob("*.md"))
     # Fixing the note clears the stale reasons and a second approval goes through.
     service.update_inbox(result.note_id, tags=["ui"])
     assert "review_problems" not in read_note(service.vault / result.note_path)[0]
@@ -241,3 +241,52 @@ def test_promote_reviewed_survives_unreadable_inbox_files(service: BrainService)
     _capture(service)
     assert service.promote_reviewed() == []
     assert parse_note("---\na: 1\n---\nx")[0] == {"a": 1}
+
+
+def test_approval_lands_in_the_folder_for_its_domain_and_type(service: BrainService) -> None:
+    concept = _capture(service, title="A Concept", note_type="concept", domain="tech")
+    essay = _capture(service, title="An Essay", note_type="essay", domain="personal")
+
+    approved_concept = service.approve(concept.note_id, content_sha=concept.content_sha)
+    approved_essay = service.approve(essay.note_id, content_sha=essay.content_sha)
+
+    assert approved_concept.note_path == "Tech/Concepts/A Concept.md"
+    assert approved_essay.note_path == "Personal/Essays/An Essay.md"
+    assert (service.vault / approved_essay.note_path).is_file()
+    assert not (service.vault / "Notes").exists()
+
+
+def test_a_stem_is_unique_across_domains_and_ignores_case(service: BrainService) -> None:
+    first = _capture(service, title="Shared Title", domain="tech")
+    service.approve(first.note_id, content_sha=first.content_sha)
+    second = _capture(service, title="Shared Title", domain="personal")
+    third = _capture(service, title="shared title", domain="personal", note_type="essay")
+
+    approved_second = service.approve(second.note_id, content_sha=second.content_sha)
+    approved_third = service.approve(third.note_id, content_sha=third.content_sha)
+
+    assert approved_second.note_path == "Personal/Prompts/Shared Title (2).md"
+    assert approved_third.note_path == "Personal/Essays/shared title (3).md"
+    assert read_note(service.vault / approved_second.note_path)[0]["title"] == "Shared Title (2)"
+
+
+def test_a_revision_that_changes_domain_moves_the_note_and_keeps_its_stem_and_id(
+    service: BrainService,
+) -> None:
+    first = _capture(service, domain="tech")
+    approved = service.approve(first.note_id, content_sha=first.content_sha)
+    original, _ = read_note(service.vault / approved.note_path)
+    source_stem = Path(first.source_path).stem
+
+    revision = _capture(service, domain="personal", revises=original["id"], summary="Moved.")
+    result = service.approve(revision.note_id, content_sha=revision.content_sha)
+
+    assert approved.note_path == "Tech/Prompts/Design Review.md"
+    assert result.revised and result.note_path == "Personal/Prompts/Design Review.md"
+    assert not (service.vault / approved.note_path).exists()
+    meta, _ = read_note(service.vault / result.note_path)
+    assert meta["id"] == original["id"] and meta["domain"] == "personal"
+    source_meta, _ = read_note(service.vault / "Sources" / f"{source_stem}.md")
+    assert source_meta["distilled_note"] == "[[Design Review]]"
+    assert service.validate()["orphan_sources"] == []
+    assert service.list_inbox() == []

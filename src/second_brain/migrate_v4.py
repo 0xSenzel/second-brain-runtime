@@ -1028,16 +1028,9 @@ def _regenerate(root: Path) -> list[str]:
         warnings.append(f"Maps were not regenerated ({exc}); run maps.regenerate after integrating.")
     else:
         try:
-            regenerate(root)
+            regenerate(root, roots=(V4_NOTES_FOLDER,))
         except Exception as exc:  # noqa: BLE001 - migration must report, not crash after writing
             warnings.append(f"Map regeneration failed: {exc}")
-    try:
-        from .index import BrainIndex
-    except ImportError as exc:
-        warnings.append(f"The index was not rebuilt ({exc}); run reindex after integrating.")
-    else:
-        try:
-            BrainIndex(root).reindex(embed_vectors=False)
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"Reindex failed: {exc}")
+    # No reindex: BrainIndex scans the current layout, not schema 4's `Notes/`. The index is
+    # derived state, rebuilt by `migrate-v5` or on first use.
     return warnings

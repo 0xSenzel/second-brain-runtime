@@ -87,7 +87,7 @@ def test_capture_find_approve_maps_and_git(api: BrainAPI) -> None:
         api.approve(captured["note_id"], content_sha="0" * 64, approved=True)
 
     approved = api.approve(captured["note_id"], content_sha=captured["content_sha"], approved=True)
-    assert approved["note_path"] == "Notes/Pin agent tool versions.md"
+    assert approved["note_path"] == "Tech/Concepts/Pin agent tool versions.md"
     assert not (api.vault / captured["note_path"]).exists()
 
     hit = api.find("pin agent tool versions")["results"][0]
@@ -118,7 +118,7 @@ def test_revision_keeps_identity_created_and_every_source(api: BrainAPI) -> None
     assert metadata["created"] == created
     assert len(metadata["sources"]) == 2
     assert "cacheable" in body
-    assert len(list((api.vault / "Notes").glob("*.md"))) == 1
+    assert len(list((api.vault / "Tech" / "Concepts").glob("*.md"))) == 1
 
 
 def test_gate_blocks_approval_but_not_capture(api: BrainAPI) -> None:
@@ -138,7 +138,7 @@ def test_obsidian_status_edit_is_promoted_on_next_read(api: BrainAPI) -> None:
     hit = api.find("pin agent tool versions")["results"][0]
 
     assert hit["status"] == "approved"
-    assert (api.vault / "Notes" / "Pin agent tool versions.md").exists()
+    assert (api.vault / "Tech" / "Concepts" / "Pin agent tool versions.md").exists()
 
 
 def test_discard_archives_and_digest_report_run(api: BrainAPI) -> None:

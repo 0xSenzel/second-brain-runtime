@@ -7,14 +7,15 @@ Tags are the single source of truth, which is why a note cannot be filed on the 
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .models import MAPS_FOLDER, NOTES_FOLDER, STATUS_APPROVED, VIEWS_FOLDER
+from .models import APPROVED_ROOTS, MAPS_FOLDER, STATUS_APPROVED, VIEWS_FOLDER
 from .notes import map_entry, parse_note, parse_sections
-from .vaultio import atomic_write
+from .vaultio import approved_files, atomic_write
 
 START_MARKER = "<!-- brain:generated:start -->"
 END_MARKER = "<!-- brain:generated:end -->"
@@ -58,18 +59,15 @@ def _map_tags(metadata: dict[str, Any]) -> set[str]:
     return {str(tag) for tag in raw} if isinstance(raw, list) else set()
 
 
-def _approved_notes(vault: Path) -> list[tuple[str, set[str], str]]:
+def _approved_notes(vault: Path, roots: Iterable[str]) -> list[tuple[str, set[str], str]]:
     """(link, tags, first-sentence entry) for every approved note, sorted by link.
 
     The link is the file stem, not the title: Obsidian resolves [[...]] by file name, and a
     title can differ from it (a clash suffix, characters a file name cannot hold). Two notes
     that share a title would otherwise both link to whichever one Obsidian finds first.
     """
-    root = vault / NOTES_FOLDER
     found: list[tuple[str, set[str], str]] = []
-    if not root.is_dir():
-        return found
-    for path in root.rglob("*.md"):
+    for path in approved_files(vault, roots):
         try:
             metadata, body = parse_note(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, yaml.YAMLError):
@@ -91,16 +89,19 @@ def _with_block(text: str, entries: list[str]) -> str:
     return f"{text.rstrip()}\n\n{block}\n"
 
 
-def regenerate(vault: Path, *, only_tags: set[str] | None = None) -> list[Path]:
+def regenerate(
+    vault: Path, *, only_tags: set[str] | None = None, roots: Iterable[str] = APPROVED_ROOTS
+) -> list[Path]:
     """Rewrite the generated block of every map touched by `only_tags` (all when None).
 
     Returns the map files that actually changed, so the caller can journal exactly those.
+    `roots` names the folders that hold approved notes; only the schema 4 migration changes it.
     """
     vault = Path(vault)
     root = vault / MAPS_FOLDER
     if not root.is_dir():
         return []
-    notes = _approved_notes(vault)
+    notes = _approved_notes(vault, roots)
     changed: list[Path] = []
     for path in sorted(root.rglob("*.md")):
         try:

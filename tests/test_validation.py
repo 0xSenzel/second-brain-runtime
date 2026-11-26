@@ -56,10 +56,11 @@ def test_lint_covers_notes_and_reports_inbox_and_orphan_sources_separately(tmp_p
     vault = service.vault
     good = {"id": "note-aaaaaaaaaaaa", "status": "approved", "type": "concept", "domain": "tech",
             "title": "Good", "tags": ["ui"], "sources": []}
-    (vault / "Notes" / "Good.md").write_text(
+    (vault / "Tech/Concepts").mkdir(parents=True, exist_ok=True)
+    (vault / "Tech/Concepts" / "Good.md").write_text(
         render_note(good, summary="Fine.", body="", connections=[]), encoding="utf-8"
     )
-    (vault / "Notes" / "Hand Written.md").write_text(
+    (vault / "Tech/Concepts" / "Hand Written.md").write_text(
         dump_note({"id": "note-bbbbbbbbbbbb", "type": "concept", "domain": "tech",
                    "status": "approved", "tags": []}, "# Hand Written\n\nNo sections.\n"),
         encoding="utf-8",
@@ -70,7 +71,7 @@ def test_lint_covers_notes_and_reports_inbox_and_orphan_sources_separately(tmp_p
     report = service.validate()
 
     assert report["checked_notes"] == 2 and report["conforming"] == 1
-    assert [f["path"] for f in report["findings"]] == ["Notes/Hand Written.md"]
+    assert [f["path"] for f in report["findings"]] == ["Tech/Concepts/Hand Written.md"]
     assert report["inbox"]["checked"] == 1
     assert report["inbox"]["findings"][0]["path"] == "Inbox/Draft.md"
     assert not any("status is" in p for p in report["inbox"]["findings"][0]["problems"])
@@ -83,7 +84,8 @@ def test_lint_flags_a_note_whose_status_is_not_approved(tmp_path: Path) -> None:
     service.register_tags(["ui"])
     meta = {"id": "note-aaaaaaaaaaaa", "status": "inbox", "type": "concept", "domain": "tech",
             "title": "Stuck", "tags": ["ui"], "sources": []}
-    (service.vault / "Notes" / "Stuck.md").write_text(
+    (service.vault / "Tech/Concepts").mkdir(parents=True, exist_ok=True)
+    (service.vault / "Tech/Concepts" / "Stuck.md").write_text(
         render_note(meta, summary="Fine.", body="", connections=[]), encoding="utf-8"
     )
 
