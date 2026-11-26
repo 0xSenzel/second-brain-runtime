@@ -129,3 +129,23 @@ def test_a_matching_version_with_different_axes_is_reported(tmp_path: Path) -> N
     _stamp(vault, {"schema_version": SCHEMA_VERSION, "domains": ["personal"], "note_types": ["concept"]})
 
     assert "domains" in (BrainService(vault).schema_mismatch() or "")
+
+
+def test_every_domain_and_type_pair_has_its_own_approved_folder() -> None:
+    from second_brain import models
+
+    assert models.approved_folder("tech", "concept") == "Tech/Concepts"
+    assert models.approved_folder("personal", "essay") == "Personal/Essays"
+    folders = [models.approved_folder(d, t) for d in models.DOMAINS for t in models.NOTE_TYPES]
+    assert len(folders) == len(set(folders)) == len(models.DOMAINS) * len(models.NOTE_TYPES)
+    assert models.APPROVED_ROOTS == ("Personal", "Tech")
+    assert all(folder.split("/")[0] in models.APPROVED_ROOTS for folder in folders)
+
+
+def test_an_unknown_domain_or_type_has_no_approved_folder() -> None:
+    from second_brain import models
+
+    with pytest.raises(KeyError):
+        models.approved_folder("work", "concept")
+    with pytest.raises(KeyError):
+        models.approved_folder("tech", "recipe")

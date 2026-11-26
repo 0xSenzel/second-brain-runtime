@@ -41,6 +41,22 @@ DOMAIN_FOLDER = {
 }
 
 
+# Schema 5: an approved note lives at <Domain>/<Type>/, derived from its frontmatter.
+APPROVED_TYPE_FOLDER = {
+    "concept": "Concepts",
+    "prompt": "Prompts",
+    "skill": "Skills",
+    "project": "Projects",
+    "essay": "Essays",
+}
+APPROVED_ROOTS = tuple(DOMAIN_FOLDER[d] for d in sorted(DOMAINS))
+
+
+def approved_folder(domain: str, note_type: str) -> str:
+    """Schema-5 folder for an approved note. KeyError for a domain or type outside the closed sets."""
+    return f"{DOMAIN_FOLDER[domain]}/{APPROVED_TYPE_FOLDER[note_type]}"
+
+
 def folder_for(domain: str, note_type: str) -> str:
     """Schema-3 folder for a note. Used only to read and migrate schema-3 vaults."""
     return f"{DOMAIN_FOLDER[domain]}/{FOLDER_FOR_TYPE[note_type]}"
@@ -74,10 +90,6 @@ VAULT_SCHEMA_FILE = ".brain-schema.json"
 MAPS_FOLDER = "Maps"
 SOURCES_FOLDER = "Sources"
 TAG_REGISTRY_PATH = f"{MAPS_FOLDER}/Tag Registry.md"
-
-# Folders earlier layouts created at the top level, before domain became the first path
-# segment. Retired: removed at startup when empty, left alone when they still hold notes.
-RETIRED_FOLDERS = ("Inbox", "Knowledge", "Resources", "Notes", "Prompts", "Skills", "Projects", "Essays")
 
 MIN_TAGS = 1
 MAX_TAGS = 5
@@ -146,25 +158,6 @@ def validate_domain(value: str) -> str:
             "Adding a new one is an edit to models.py, not a choice made at save time."
         )
     return domain
-
-
-def validate_destination(destination: str, note_type: str, domain: str) -> str:
-    """A caller-chosen path is honoured only inside the folder its type owns."""
-    candidate = str(destination or "").strip().replace("\\", "/").lstrip("/")
-    if not candidate:
-        raise ValidationError("destination cannot be empty")
-    if not candidate.endswith(".md"):
-        raise ValidationError(f"destination must end in .md, got {destination!r}")
-    parts = [part for part in candidate.split("/") if part]
-    if any(part in {"..", "."} for part in parts):
-        raise ValidationError(f"destination must stay inside the vault, got {destination!r}")
-    root = folder_for(domain, note_type)
-    if "/".join(parts[:2]) != root:
-        raise ValidationError(
-            f"destination {destination!r} does not match domain {domain!r} and "
-            f"note_type {note_type!r}, which live under {root}/."
-        )
-    return "/".join(parts)
 
 
 @dataclass(frozen=True)
