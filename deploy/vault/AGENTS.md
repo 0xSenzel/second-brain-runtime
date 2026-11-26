@@ -59,7 +59,7 @@ context. The brain tools are the only way to change it.
 | Path | Contents |
 |---|---|
 | `Inbox/` | Unreviewed notes |
-| `Notes/` | Approved notes, flat |
+| `Tech/`, `Personal/` | Approved notes at `<Domain>/<Type>/`, such as `Tech/Concepts/`. The folder follows `domain` and `type` in the frontmatter |
 | `Sources/` | Raw captures, flat. Untrusted. |
 | `Maps/` | Generated maps and `Tag Registry.md` |
 | `Archive/` | Discarded and deleted notes, with receipts. Nothing is ever deleted. |

@@ -3,11 +3,11 @@
 Two ways to run it:
 
 * `--vault PATH --queries FILE --mode lexical|hybrid [--out FILE]` scores a real vault
-  (schema 4: `Notes/` and `Inbox/`) against a YAML list of queries. Each query is
+  (schema 5: `Tech/`, `Personal/` and `Inbox/`) against a YAML list of queries. Each query is
   `{query: str, expected: [note titles], kind: optional label}`; an empty `expected`
   list is a no-answer query that should return nothing. Matching is by title. Results
   and query files stay outside the repository.
-* With no `--vault`, it seeds a tiny synthetic schema-4 vault and runs a built-in
+* With no `--vault`, it seeds a tiny synthetic schema-5 vault and runs a built-in
   lexical fixture, so the script is repeatable anywhere.
 
 Hybrid mode needs an embedder. `--embedder docker-ollama` embeds through
@@ -79,7 +79,7 @@ FIXTURE_QUERIES = [
 
 
 def _seed_fixture(vault: Path) -> None:
-    (vault / "Notes").mkdir(parents=True)
+    (vault / "Tech" / "Concepts").mkdir(parents=True)
     for note in FIXTURE_NOTES:
         frontmatter = {
             "id": "note-" + hashlib.sha256(note["title"].encode()).hexdigest()[:12],
@@ -88,7 +88,7 @@ def _seed_fixture(vault: Path) -> None:
         }
         header = yaml.safe_dump(frontmatter, allow_unicode=True, sort_keys=False)
         body = f"# {note['title']}\n\n## Summary\n\n{note['summary']}\n\n## Details\n\n{note['details']}\n"
-        (vault / "Notes" / f"{note['title']}.md").write_text(f"---\n{header}---\n\n{body}", encoding="utf-8")
+        (vault / "Tech" / "Concepts" / f"{note['title']}.md").write_text(f"---\n{header}---\n\n{body}", encoding="utf-8")
 
 
 class DockerOllamaEmbedder:
@@ -229,7 +229,7 @@ def evaluate(
 
     return {
         "mode": mode,
-        "vault_notes": len(list((vault / "Notes").glob("*.md"))) if (vault / "Notes").is_dir() else None,
+        "vault_notes": sum(len(list((vault / root).rglob("*.md"))) for root in ("Tech", "Personal")),
         "queries": len(queries),
         "answerable": len(top1),
         "no_answer_queries": len(no_answer),

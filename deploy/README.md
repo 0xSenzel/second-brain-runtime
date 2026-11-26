@@ -1,5 +1,9 @@
 # Schema 4 deployment runbook
 
+> Schema 5 (`<Domain>/<Type>/` folders) is migrated with `brain migrate-v5`; see
+> [`docs/SCHEMA_V5.md`](../docs/SCHEMA_V5.md). The steps below are the schema 4 history, with their
+> approval checks updated for the schema 5 layout.
+
 Staged files only. Nothing here has been applied. Every step marked **[LIVE]** changes live
 state and needs your approval. Run from the repository root unless a step says otherwise.
 Shell variables: `DEP=~/.hermes/deployment`, `VAULT=~/Documents/second-brain`,
@@ -213,12 +217,12 @@ Round trip on a test note, from Telegram:
 2. `docker exec second-brain brain inbox` shows the item. `ls $VAULT/Inbox` shows the file.
 3. Send "review inbox". Expect the item listed. With the plugin: `/brain_review <note_id>`,
    then `/brain_approve <note_id> <sha8>`. Without it: reply "approve it" in chat.
-4. Check `$VAULT/Notes/zz deploy test.md` exists and `Inbox/` no longer has it.
+4. Check `$VAULT/Tech/Concepts/zz deploy test.md` exists (a `concept` note in the `tech` domain) and `Inbox/` no longer has it.
 5. Discard test: capture a second test note, then `/brain_discard <note_id>` (or tell Hermes).
    The file appears under `Archive/Inbox/` with a receipt in `Archive/Receipts/`.
 6. Edit race: capture, `/brain_review`, edit the note in Obsidian, run the old
    `/brain_approve`. Expect a refusal.
-7. Obsidian path: set `status: approved` on a third test note. It moves to `Notes/` after the
+7. Obsidian path: set `status: approved` on a third test note. It moves to `<Domain>/<Type>/` after the
    next read tool call or `docker exec second-brain brain promote`.
 8. Digest: `docker exec hermes hermes cron run <digest-job-id>` (check `hermes cron --help`).
    Expect the digest text, or "Inbox empty." when empty.

@@ -18,10 +18,10 @@ Inbox, and to approve or discard items. Source-specific extraction belongs in th
 document skill. A recap request needs only a response in chat; a save request calls
 `brain_capture`.
 
-Schema 4 splits saving from approval:
+Schema 5 splits saving from approval:
 
 - **Capture** writes an unreviewed note to `Inbox/` at once. It needs no approval.
-- **Approval** moves a note to `Notes/`. It needs the user's explicit decision on the
+- **Approval** moves a note to `<Domain>/<Type>/` (for example `Tech/Concepts/`). It needs the user's explicit decision on the
   exact text they saw.
 
 Never write vault files by another path. Hermes has no write access to the vault; only
@@ -131,7 +131,7 @@ Approval of one item, or of tag registration, is not approval of any other item.
   and then `/brain_approve`, which approves exactly the version that review showed; or to
   set `status: approved` in the note's frontmatter in Obsidian.
   Do not claim the note is approved until `brain_find` or `brain_read` shows it in
-  `Notes/`.
+  `<Domain>/<Type>/`.
 
 If approval fails with problems (for example an unregistered tag), report them, fix them
 with `brain_update_inbox` or `brain_register_tags`, and ask again.

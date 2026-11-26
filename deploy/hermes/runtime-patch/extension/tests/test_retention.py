@@ -23,7 +23,7 @@ class RetentionTests(unittest.TestCase):
         self.identifier = "a" * 32
         self.job = self.home / "social-video-work" / self.identifier
         self.job.mkdir(parents=True)
-        for relative in ("Inbox", "Notes", "Sources", "Archive/Inbox", "Archive/Sources"):
+        for relative in ("Inbox", "Tech/Concepts", "Personal/Essays", "Sources", "Archive/Inbox", "Archive/Sources"):
             (self.vault / relative).mkdir(parents=True)
         self.write_schema()
         self.record = {"item_id": self.identifier, "request_id": "telegram:123:4", "original_url": "https://example.org/video"}
@@ -42,7 +42,7 @@ class RetentionTests(unittest.TestCase):
     def write_owner(self):
         (self.job / ".durable-owned.json").write_text(json.dumps(self.owner))
 
-    def write_schema(self, version=4):
+    def write_schema(self, version=5):
         (self.vault / ".brain-schema.json").write_text(json.dumps({"schema_version": version}))
 
     def note(self, folder, *, status, name="note.md", url=None, updated=NOW + 10, sources=("source",)):
@@ -57,7 +57,7 @@ class RetentionTests(unittest.TestCase):
         (self.vault / folder / "source.md").write_text("---\nid: source-aaaaaaaaaaaa\n---\n\n# Source\n")
 
     def save(self):
-        self.note("Notes", status="approved")
+        self.note("Tech/Concepts", status="approved")
         self.source()
 
     def inbox(self, **kwargs):
@@ -106,22 +106,22 @@ class RetentionTests(unittest.TestCase):
         self.assertFalse(self.media.exists(), result)
 
     def test_approved_note_with_archived_source_prunes(self):
-        self.note("Notes", status="approved")
+        self.note("Tech/Concepts", status="approved")
         self.source("Archive/Sources")
         result = self.prune()
         self.assertFalse(self.media.exists(), result)
 
     def test_approved_note_with_missing_source_keeps(self):
-        self.note("Notes", status="approved")
+        self.note("Tech/Concepts", status="approved")
         self.assert_kept(self.prune())
 
     def test_approved_note_without_sources_keeps(self):
-        self.note("Notes", status="approved", sources=())
+        self.note("Tech/Concepts", status="approved", sources=())
         self.source()
         self.assert_kept(self.prune())
 
     def test_note_with_wrong_status_in_notes_keeps(self):
-        self.note("Notes", status="inbox")
+        self.note("Tech/Concepts", status="inbox")
         self.source()
         self.assert_kept(self.prune())
 
@@ -131,7 +131,7 @@ class RetentionTests(unittest.TestCase):
         self.assert_kept(self.prune())
 
     def test_note_older_than_job_cannot_close_new_job(self):
-        self.note("Notes", status="approved", updated=NOW - 100)
+        self.note("Tech/Concepts", status="approved", updated=NOW - 100)
         self.source()
         self.assert_kept(self.prune(now=NOW + 3600))
         result = self.prune(now=self.LATE)
@@ -171,6 +171,37 @@ class RetentionTests(unittest.TestCase):
     def test_schema_3_vault_keeps(self):
         self.save()
         self.write_schema(3)
+        self.assert_kept(self.prune(now=self.LATE))
+
+    def test_schema_4_vault_keeps(self):
+        self.save()
+        self.write_schema(4)
+        self.assert_kept(self.prune(now=self.LATE))
+
+    def test_note_in_another_domain_and_type_folder_prunes(self):
+        self.note("Personal/Essays", status="approved")
+        self.source()
+        result = self.prune()
+        self.assertFalse(self.media.exists(), result)
+        self.assertEqual(result["jobs"][0]["reason"], "capture_decided_verified")
+
+    def test_note_nested_deeper_in_an_approved_root_prunes(self):
+        (self.vault / "Tech/Concepts/Deep").mkdir()
+        self.note("Tech/Concepts/Deep", status="approved")
+        self.source()
+        result = self.prune()
+        self.assertFalse(self.media.exists(), result)
+
+    def test_stray_top_level_notes_folder_does_not_close_a_job(self):
+        (self.vault / "Notes").mkdir()
+        self.note("Notes", status="approved")
+        self.source()
+        self.assert_kept(self.prune(now=self.LATE - 8 * 86400))
+
+    def test_missing_approved_root_keeps(self):
+        self.save()
+        (self.vault / "Personal/Essays").rmdir()
+        (self.vault / "Personal").rmdir()
         self.assert_kept(self.prune(now=self.LATE))
 
     def test_missing_inbox_folder_keeps(self):

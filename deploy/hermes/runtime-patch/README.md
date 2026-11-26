@@ -1,5 +1,8 @@
 # Hermes runtime patch: schema 4 port
 
+> `extension/retention.py` now targets schema 5: it accepts only `schema_version` 5 and scans
+> `Tech/` and `Personal/` recursively. Ship it in the same window as `brain migrate-v5`.
+
 Copies of the image-baked durable-video pieces, ported from the schema 3 proposal tools to
 the schema 4 Inbox flow. Nothing in `~/.hermes` was edited.
 
@@ -36,14 +39,14 @@ untouched: the manifest hash-gates only the four patched Hermes files, not these
   | Vault state for the video (match on `source_url` key) | Result |
   |---|---|
   | any file in `Inbox/` (including `status: approved` not yet promoted) | keep |
-  | `Notes/` note, `status: approved`, every `sources` entry exists in `Sources/` or `Archive/Sources/` | prune |
-  | `Notes/` note failing those checks | keep |
+  | approved note under `Tech/` or `Personal/` (any depth), `status: approved`, every `sources` entry exists in `Sources/` or `Archive/Sources/` | prune |
+  | approved-folder note failing those checks | keep |
   | `Archive/Inbox/` note | prune (no quiet period) |
   | no match | unchanged rules: inline-review marker, then seven-day retention |
 
   A note counts as this job's capture only if its `updated` is at or after the item's
-  `finished_at`; older notes cannot close a newer job. Fail closed: a missing or non-schema-4
-  `.brain-schema.json`, a missing `Inbox/`, `Notes/` or `Archive/Inbox/` folder, a symlinked
+  `finished_at`; older notes cannot close a newer job. Fail closed: a missing or non-schema-5
+  `.brain-schema.json`, a missing `Inbox/`, `Tech/`, `Personal/` or `Archive/Inbox/` folder, a symlinked
   note, or an unparseable note that mentions the video all protect the job.
 - **Skill** (`lifecycle/SKILL.md`): proposal and `brain_prepare_save` text replaced with the
   `brain_capture` flow. The video hooks assume `content` is text, not a file path.

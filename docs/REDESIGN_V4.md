@@ -1,5 +1,8 @@
 # Schema 4 redesign: implementation contract
 
+> History. Schema 5 replaced the flat `Notes/` folder with `<Domain>/<Type>/`; see
+> [REDESIGN_V5.md](REDESIGN_V5.md) and [SCHEMA_V5.md](SCHEMA_V5.md).
+
 This file is the shared contract for the schema 4 work. Every work stream builds against
 it. If a stream needs to change a contract, it reports the change instead of silently
 diverging.

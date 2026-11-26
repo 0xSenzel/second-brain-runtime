@@ -1,4 +1,4 @@
-# Second brain architecture (schema 4)
+# Second brain architecture (schema 5)
 
 The second brain is a Markdown knowledge vault in Obsidian with one service that writes
 to it. Agents capture material into an inbox in a single call. You review the inbox in
@@ -156,15 +156,16 @@ flowchart TB
 stateDiagram-v2
     [*] --> Inbox: brain_capture
     Inbox --> Inbox: brain_update_inbox
-    Inbox --> Notes: approve (chat, /brain_approve, CLI)
-    Inbox --> Notes: status approved in Obsidian, then promote_reviewed
+    Inbox --> Approved: approve (chat, /brain_approve, CLI)
+    Inbox --> Approved: status approved in Obsidian, then promote_reviewed
     Inbox --> Inbox: promotion fails, review_problems written
     Inbox --> ArchiveInbox: brain_discard
-    Notes --> Notes: approve an inbox item that revises it
-    Notes --> ArchiveNotes: prepare_delete, then commit_delete
+    Approved --> Approved: approve an inbox item that revises it
+    Approved --> ArchiveNotes: prepare_delete, then commit_delete
     ArchiveInbox --> [*]
     ArchiveNotes --> [*]
 
+    state "Domain/Type/ (Tech/Concepts/, Personal/Essays/, ...)" as Approved
     state "Archive/Inbox" as ArchiveInbox
     state "Archive/Notes" as ArchiveNotes
 ```
@@ -213,7 +214,7 @@ sequenceDiagram
     TG->>P: Command (no model turn)
     P->>B: brain_inbox(note_id), sha unchanged?, then brain_approve(note_id, content_sha)
     B->>B: Check sha and approval gate
-    B->>V: Inbox → Notes, maps regenerated, git commit
+    B->>V: Inbox → Domain/Type, maps regenerated, git commit
     B-->>P: Approved path
     P-->>TG: Done
 ```
@@ -279,7 +280,7 @@ questions the vault can't answer. On the real-vault evaluation, hybrid search ra
 top-1 accuracy from 0.71 to 0.97 and no-answer accuracy from 0.20 to 1.00. For the
 method and caveats, see `docs/RETRIEVAL_EVALUATION.md`.
 
-Search indexes `Notes/` and `Inbox/` only. Sources, maps, and archive are excluded, so raw
+Search indexes the approved folders (`Tech/` and `Personal/`, any depth) and `Inbox/` only. Sources, maps, and archive are excluded, so raw
 transcripts and listings can't crowd out distilled notes. The index lives in
 `.second-brain/index.sqlite3`, or at `SECOND_BRAIN_INDEX_PATH`, and can be rebuilt from the
 Markdown at any time. Vectors are stored as JSON in the index. When the `sqlite-vec`
@@ -291,27 +292,29 @@ extension loads, the index mirrors them in a `vec0` table for faster search.
 flowchart LR
     root[("Vault root")]
     root --> inbox["Inbox/<br/>status: inbox"]
-    root --> notes["Notes/<br/>status: approved, flat"]
+    root --> notes["Tech/ and Personal/<br/>Concepts, Essays, Projects,<br/>Prompts, Skills<br/>status: approved"]
     root --> sources["Sources/<br/>raw captures, untrusted"]
     root --> mapsd["Maps/<br/>generated maps,<br/>Tag Registry.md"]
     root --> archive["Archive/<br/>Inbox, Notes, Sources,<br/>Reviews, Receipts"]
     root --> views["Views/<br/>Review.base"]
-    root --> stamp[".brain-schema.json<br/>schema_version: 4"]
+    root --> stamp[".brain-schema.json<br/>schema_version: 5"]
     root --> state[".second-brain/<br/>index, locks (gitignored)"]
     notes -- "sources:" --> sources
     inbox -- "sources:" --> sources
     mapsd -- "map_tags select" --> notes
 ```
 
-Folders express lifecycle. Type (`concept`, `prompt`, `skill`, `project`, `essay`) and
-domain (`personal`, `tech`) are frontmatter properties, checked against closed sets in
-code. Topic lives in tags from `Maps/Tag Registry.md`. A map is a note with `map_tags`.
+Approved notes live at `<Domain>/<Type>/`, derived from `domain` (`personal`, `tech`) and
+`type` (`concept`, `prompt`, `skill`, `project`, `essay`) in the frontmatter, both closed sets
+in code. `brain validate` flags a note whose folder disagrees, and `brain relocate` repairs
+it. Approved file stems are unique across all approved folders, so `[[stem]]` links stay
+unambiguous. `Inbox/`, `Sources/`, `Maps/`, `Archive/` and `Views/` stay at the top level. Topic lives in tags from `Maps/Tag Registry.md`. A map is a note with `map_tags`.
 The service rewrites only the block between `<!-- brain:generated:start -->` and
 `<!-- brain:generated:end -->`, so text you write around it stays.
 
 ## Approval gate
 
-A note can't reach `Notes/` unless it has:
+A note can't reach `<Domain>/<Type>/` unless it has:
 
 - a prose summary without Markdown headings, up to 1,500 characters;
 - one to five tags, all registered;
@@ -339,7 +342,7 @@ flowchart LR
     end
     subgraph service["second-brain"]
         cap["capture → Inbox"]
-        appr["approve → Notes"]
+        appr["approve → Domain/Type"]
     end
     web --> model
     model --> cap
@@ -366,6 +369,12 @@ flowchart LR
 | Inbox digest | Hermes cron | Weekdays 08:30 | Sends the inbox list to Telegram. |
 | Weekly report | Hermes cron | Sundays 18:00 | Duplicates, unlinked notes, tags without maps, stale inbox, orphan sources. Report only. |
 | Video retention | `video-worker` | Hourly | Prunes captured media after its note is approved or discarded. |
+
+## Migration from schema 4
+
+`brain migrate-v5` moves the flat `Notes/` folder to `<Domain>/<Type>/` as one commit of
+`git mv` renames, under the vault lock, on a clean tree at the planned `HEAD`. It refuses on a
+stem clash or a note it cannot place. See `docs/SCHEMA_V5.md` for the rules and rollback.
 
 ## Migration from schema 3
 

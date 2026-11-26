@@ -1,7 +1,7 @@
 """Conservative pruning of unchanged, explicitly owned video job artifacts.
 
-Schema 4: a job is decided when the vault holds a note for its video outside Inbox/
-(Notes/ approved, or Archive/Inbox/ discarded) and none inside Inbox/.
+Schema 5: a job is decided when the vault holds a note for its video outside Inbox/
+(approved under Tech/ or Personal/, or discarded in Archive/Inbox/) and none inside Inbox/.
 """
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ import stat
 import tempfile
 import time
 
+SCHEMA_VERSION = 5
+APPROVED_ROOTS = ("Tech", "Personal")
 RESERVED = {"item.json", ".durable-owned.json", ".durable-pruned.json", ".durable-lifecycle.json"}
 ITEM_ID = re.compile(r"[a-f0-9]{32}\Z")
 
@@ -94,21 +96,24 @@ def _epoch(value):
 
 
 def _vault_notes(vault, keys):
-    """Inbox, Notes and Archive/Inbox notes whose source_url shares an identity key.
+    """Inbox, approved (Tech/ and Personal/, any depth) and Archive/Inbox notes whose
+    source_url shares an identity key.
 
-    Fails closed (ValueError) when the vault is not a readable schema 4 vault, when a folder
+    Fails closed (ValueError) when the vault is not a readable schema 5 vault, when a folder
     is missing, or when an unparseable note mentions one of the keys.
     """
     schema = _read_json(vault, ".brain-schema.json")
-    if schema.get("schema_version") != 4:
-        raise ValueError("vault is not schema 4")
+    if schema.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError(f"vault is not schema {SCHEMA_VERSION}")
     found = []
-    for folder in ("Inbox", "Notes", "Archive/Inbox"):
+    for folder in ("Inbox", *APPROVED_ROOTS, "Archive/Inbox"):
         directory = _safe(vault, folder)
         if not directory.is_dir():
             raise ValueError(f"{folder} unavailable")
-        for path in sorted(directory.glob("*.md")):
-            relative = f"{folder}/{path.name}"
+        approved = folder in APPROVED_ROOTS
+        # Inbox and Archive/Inbox are flat; approved notes sit in <Domain>/<Type>/.
+        for path in sorted(directory.rglob("*.md") if approved else directory.glob("*.md")):
+            relative = f"{folder}/{path.relative_to(directory).as_posix()}"
             try:
                 metadata, _ = _note(vault, relative)
             except (ValueError, UnicodeDecodeError):
@@ -121,7 +126,7 @@ def _vault_notes(vault, keys):
             if not keys & url_keys(_scalar(metadata, "source_url")):
                 continue
             sources = re.findall(r"\[\[(.+?)\]\]", next(iter(re.findall(r"(?m)^sources:.*$", metadata)), ""))
-            found.append({"folder": folder, "name": path.name, "status": _scalar(metadata, "status"),
+            found.append({"folder": folder, "approved": approved, "name": path.name, "status": _scalar(metadata, "status"),
                           "updated": _epoch(_scalar(metadata, "updated")), "sources": sources})
     return found
 
@@ -175,7 +180,7 @@ def _eligibility(home, vault, record, now, retention_seconds):
               and note["updated"] >= finished]
     if linked:
         for note in linked:
-            if note["folder"] == "Notes":
+            if note["approved"]:
                 if note["status"] != "approved" or not note["sources"] or not all(
                         _source_exists(vault, stem) for stem in note["sources"]):
                     return job, owner, "save_unverified", False

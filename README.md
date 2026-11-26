@@ -26,7 +26,7 @@ flowchart TD
     end
     brain[Second Brain service]
     inbox[(Inbox: drafts)]
-    notes[(Notes: approved)]
+    notes[(Tech and Personal: approved)]
     phone[Obsidian on your phone]
 
     you -- "save this" --> clients
@@ -91,7 +91,7 @@ the vault.
    - In Telegram with Hermes: send `/brain_review`, read the note, then send `/brain_approve`.
      It approves exactly the version the review showed.
    - In Obsidian: open `Views/Review.base`, set `status: approved` on the note, and the
-     next read tool call (or `brain promote`) moves it to `Notes/`.
+     next read tool call (or `brain promote`) moves it to `<Domain>/<Type>/`, such as `Tech/Concepts/`.
 4. Ask questions with `brain_ask`, list matches with `brain_find`, and read an exact note
    with `brain_read`.
 
@@ -102,13 +102,13 @@ Normal questions never change a file. Raw sources and maps are excluded from ret
 | Path | Contents |
 |---|---|
 | `Inbox/` | Unreviewed notes (`status: inbox`) |
-| `Notes/` | Approved notes, flat (`status: approved`) |
+| `Tech/`, `Personal/` | Approved notes (`status: approved`) at `<Domain>/<Type>/`: `Concepts/`, `Essays/`, `Projects/`, `Prompts/`, `Skills/` |
 | `Sources/` | Raw captured material, flat, `<source-id>-<title>.md`. Untrusted. |
 | `Maps/` | Generated maps and `Tag Registry.md` |
 | `Archive/` | Discarded and deleted notes, with a JSON receipt per action in `Archive/Receipts/` |
 | `Views/` | Obsidian Bases files, such as `Review.base` |
 | `Templates/` | Note templates |
-| `.brain-schema.json` | Schema stamp (`schema_version: 4`) |
+| `.brain-schema.json` | Schema stamp (`schema_version: 5`) |
 | `.second-brain/` | Gitignored runtime state: index and write lock |
 
 Folders express lifecycle. Type and domain live in frontmatter, and subject matter lives in
@@ -291,6 +291,7 @@ tag and rollback, is in [deploy/README.md](deploy/README.md).
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): flow, components, and privacy boundary.
 - [deploy/README.md](deploy/README.md): schema 4 deployment runbook.
+- [docs/SCHEMA_V5.md](docs/SCHEMA_V5.md): schema 5 layout, rules, migration and rollback.
 - [docs/RETRIEVAL_EVALUATION.md](docs/RETRIEVAL_EVALUATION.md): retrieval method and results.
 - [docs/RESEARCH.md](docs/RESEARCH.md): evaluated local alternatives.
 
