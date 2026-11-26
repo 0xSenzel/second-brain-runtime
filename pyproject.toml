@@ -1,6 +1,6 @@
 [project]
 name = "local-second-brain"
-version = "0.1.0"
+version = "5.0.0"
 description = "Review-first, graph-aware Obsidian second brain for Codex and Claude"
 requires-python = ">=3.11"
 dependencies = [
