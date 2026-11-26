@@ -287,6 +287,19 @@ class BrainAPI:
             result["warnings"] = warnings
         return result
 
+    def relocate(self, *, apply: bool = False) -> dict[str, Any]:
+        """Report (or with `apply`, repair) approved notes in the wrong `<Domain>/<Type>/` folder.
+
+        A CLI repair, deliberately not an MCP tool: the vault rule is to report, not to
+        repair silently.
+        """
+        if self.read_only:
+            return dict(READ_ONLY_ERROR)
+        result = self.service.relocate(apply=apply)
+        if result["applied"]:
+            result["index"] = self.index.reindex()
+        return result
+
     # -- digest and report ------------------------------------------------------------
 
     def digest(self) -> dict[str, Any]:

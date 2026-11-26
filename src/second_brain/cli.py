@@ -60,6 +60,10 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("embed", help="Embed chunks that have no vector yet")
     commands.add_parser("validate", help="Check notes against the structural rules")
     commands.add_parser("doctor", help="Check the local runtime")
+    relocate = commands.add_parser(
+        "relocate", help="Move approved notes into the <Domain>/<Type>/ folder their frontmatter names"
+    )
+    relocate.add_argument("--apply", action="store_true", help="Move the notes (default: dry run)")
     tags = commands.add_parser("register-tags", help="Add tags to the controlled vocabulary")
     tags.add_argument("tag", nargs="+")
 
@@ -144,6 +148,8 @@ def run(args: argparse.Namespace) -> Any:
         return api.validate()
     if command == "doctor":
         return api.doctor()
+    if command == "relocate":
+        return api.relocate(apply=args.apply)
     if command == "register-tags":
         return api.register_tags(args.tag)
     raise AssertionError(f"Unhandled command: {command}")

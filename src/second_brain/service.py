@@ -771,6 +771,53 @@ class BrainService:
             candidate = self.vault / folder / f"{stem}-{uuid.uuid4().hex[:6]}{suffix}"
         return candidate
 
+    # -- relocation ------------------------------------------------------------
+
+    def relocate(self, *, apply: bool = False) -> dict[str, Any]:
+        """Move approved notes whose folder disagrees with their frontmatter.
+
+        Frontmatter wins. A dry run (the default) reports and changes nothing. The stem is
+        kept, so links keep working: a move whose target file already exists, or whose
+        domain or type is unreadable, is reported under `blocked` and left alone.
+        """
+        self._require_matching_schema()
+        if not apply:
+            return self._relocation_plan(applied=False)
+        with self._lock():
+            result = self._relocation_plan(applied=True)
+            moves = result["moves"]
+            if not moves:
+                result["applied"] = False
+                return result
+            touched: list[Path] = []
+            for move in moves:
+                source, target = self.vault / move["from"], self.vault / move["to"]
+                atomic_move(source, target)
+                touched += [source, target]
+            changed_maps = maps.regenerate(self.vault)
+            message = f"Relocate {len(moves)} approved notes"
+            result["warnings"] = self._commit(message, [*touched, *changed_maps])
+            return result
+
+    def _relocation_plan(self, *, applied: bool) -> dict[str, Any]:
+        moves: list[dict[str, str]] = []
+        blocked: list[dict[str, str]] = []
+        for path, metadata, _ in self._approved_notes():
+            rel = self._rel(path)
+            try:
+                expected = approved_folder(str(metadata.get("domain") or ""), str(metadata.get("type") or ""))
+            except KeyError:
+                blocked.append({"path": rel, "reason": "domain or type is not valid, so there is no target"})
+                continue
+            if path.parent == self.vault / expected:
+                continue
+            target = self.vault / expected / path.name
+            if target.exists():
+                blocked.append({"path": rel, "reason": f"{self._rel(target)} already exists"})
+                continue
+            moves.append({"id": str(metadata.get("id") or ""), "from": rel, "to": self._rel(target)})
+        return {"applied": applied, "moves": moves, "blocked": blocked, "warnings": []}
+
     # -- validation ------------------------------------------------------------
 
     def validate(self) -> dict:
