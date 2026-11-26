@@ -73,6 +73,17 @@ def parser() -> argparse.ArgumentParser:
     mode.add_argument("--apply", action="store_true", help="Apply the plan")
     migrate.add_argument("--tag-map", type=Path, help="JSON file {old_tag: new_tag | null}")
     migrate.add_argument("--map-tags", type=Path, help="JSON file {map name: [tags]}")
+
+    migrate5 = commands.add_parser(
+        "migrate-v5", help="Migrate a schema-4 vault to schema 5 (Notes/ becomes <Domain>/<Type>/)"
+    )
+    mode5 = migrate5.add_mutually_exclusive_group()
+    mode5.add_argument("--dry-run", action="store_true", help="Print the plan only (default)")
+    mode5.add_argument("--apply", action="store_true", help="Apply the plan")
+    migrate5.add_argument("--human", action="store_true", help="Print the dry run as a table")
+    migrate5.add_argument(
+        "--prose", action="store_true", help="Also rewrite the layout row in AGENTS.md and CLAUDE.md"
+    )
     return root
 
 
@@ -98,9 +109,25 @@ def _migrate_v4(args: argparse.Namespace) -> Any:
     return {"dry_run": True, "plan": _jsonable(plan)}
 
 
+def _migrate_v5(args: argparse.Namespace) -> Any:
+    # Lazy and without a BrainAPI, for the same reason as migrate-v4: a schema-4 vault must
+    # not be touched (or have folders created in it) just to be migrated.
+    migrate_v5 = importlib.import_module("second_brain.migrate_v5")
+
+    vault = Path(args.vault or os.environ.get("SECOND_BRAIN_VAULT") or DEFAULT_VAULT).expanduser().resolve()
+    plan = migrate_v5.plan(vault)
+    if args.apply:
+        return migrate_v5.apply(plan, prose=args.prose)
+    if args.human:
+        return plan.render()
+    return {"dry_run": True, **plan.as_dict()}
+
+
 def run(args: argparse.Namespace) -> Any:
     if args.command == "migrate-v4":
         return _migrate_v4(args)
+    if args.command == "migrate-v5":
+        return _migrate_v5(args)
     api = BrainAPI(args.vault)
     command = args.command
     if command == "capture":
