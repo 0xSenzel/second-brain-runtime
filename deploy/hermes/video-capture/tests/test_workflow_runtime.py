@@ -118,15 +118,18 @@ class RuntimeTests(unittest.TestCase):
                     saved = workflow.status(item['id'])
                     self.assertEqual(saved['state'], 'queued', saved['error'])
                     self.assertEqual(saved['capture_job_id'], 'a' * 32)
+                    workflow.save(saved, retry_at=None)  # skip the retry backoff
                     workflow.run_pending(Runtime())
                     saved = workflow.status(item['id'])
                     self.assertEqual(saved['state'], 'queued', saved['error'])
                     self.assertEqual(saved['capture_job_id'], 'a' * 32)
+                    workflow.save(saved, retry_at=None)  # skip the retry backoff
                     workflow.run_pending(Runtime())
                     saved = workflow.status(item['id'])
                     self.assertEqual(saved['state'], 'queued', saved['error'])
                     self.assertTrue(Path(saved['artifacts']['capture']).is_file())
                     self.assertEqual(pins, {'workflow:' + item['id']})
+                    workflow.save(saved, retry_at=None)
                     workflow.run_pending(Runtime())
                     saved = workflow.status(item['id'])
                     self.assertEqual(saved['state'], 'completed', saved['error'])

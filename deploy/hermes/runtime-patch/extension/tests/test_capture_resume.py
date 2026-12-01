@@ -19,19 +19,26 @@ class CaptureResumeTests(unittest.TestCase):
         return item, received, result
 
     def test_restart_reuses_work_item_with_new_capture_identity(self):
-        item, received, result = self.invoke({"status": "failed", "error": "capture interrupted by service restart"})
+        item, received, result = self.invoke({"status": "failed", "error_code": "service_restart",
+                                              "error": "capture interrupted by service restart"})
         self.assertEqual(item["id"], "stable-work-item")
         self.assertIsNone(item["capture_job_id"])
         self.assertEqual(item["previous_capture_job_ids"], ["old-capture"])
         self.assertEqual(item["restart_recaptures"], 1)
         self.assertTrue(result["ok"])
 
+    def test_restart_record_without_a_code_from_an_older_service_is_still_recaptured(self):
+        item, _, _ = self.invoke({"status": "failed", "error": "capture interrupted by service restart"})
+        self.assertIsNone(item["capture_job_id"])
+
     def test_expired_unretained_capture_can_be_reacquired(self):
         item, _, _ = self.invoke({"status": "expired"})
         self.assertIsNone(item["capture_job_id"])
 
     def test_access_failures_and_cancellations_are_not_reset(self):
-        for state in ({"status": "failed", "error": "captcha"}, {"status": "cancelled"}, {"status": "complete"}):
+        for state in ({"status": "failed", "error_code": "blocked_access", "error": "captcha"},
+                      {"status": "failed", "error": "captcha"},
+                      {"status": "cancelled", "error_code": "cancelled"}, {"status": "complete"}):
             with self.subTest(state=state):
                 item, _, _ = self.invoke(state)
                 self.assertEqual(item["capture_job_id"], "old-capture")
@@ -39,10 +46,10 @@ class CaptureResumeTests(unittest.TestCase):
 
     def test_repeated_restart_limit_stops_without_another_capture(self):
         with self.assertRaisesRegex(RuntimeError, "limit"):
-            self.invoke({"status": "failed", "error": "capture interrupted by service restart"}, attempts=3)
+            self.invoke({"status": "failed", "error_code": "service_restart"}, attempts=3)
 
     def test_restart_during_capture_queues_reconnect(self):
-        states = iter([{"status": "running"}, {"status": "failed", "error": "capture interrupted by service restart"}])
+        states = iter([{"status": "running"}, {"status": "failed", "error_code": "service_restart"}])
         def fail(*args):
             raise RuntimeError("capture failed")
         wrapper = CaptureResumeBackend(SimpleNamespace(capture=fail), SimpleNamespace(get=lambda identifier: next(states)))
@@ -65,7 +72,7 @@ class CaptureResumeTests(unittest.TestCase):
             wrapper.capture({"capture_job_id": "old-capture"}, lambda **fields: None)
 
     def test_missing_service_job_is_recaptured_with_a_new_identity(self):
-        class CaptureJobNotFound(RuntimeError):
+        class CaptureJobNotFound(RuntimeError):  # stands in for the client's not_found error
             pass
         stub = SimpleNamespace(CaptureJobNotFound=CaptureJobNotFound)
         def missing(identifier):

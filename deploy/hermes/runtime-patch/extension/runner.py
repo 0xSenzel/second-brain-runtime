@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import threading
 import time
@@ -13,6 +14,60 @@ import urllib.request
 
 from inbox import Inbox, atomic_json, home_path, load_workflow
 from retention import prune_owned
+
+
+# Shared capture error codes (scripts/capture_errors.py). Strings, so this file needs no import.
+RECAPTURE_CODES = {"service_restart", "not_found", "expired"}
+LEGACY_RESTART_ERROR = "capture interrupted by service restart"  # records from a service without codes
+ALERT_AFTER_FAILURES = 3
+NEUTRAL_CODES = {"unsupported", "cancelled"}  # not a sign the capture path is unhealthy
+TERMINAL_STATES = {"completed", "partial", "blocked", "failed"}
+
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>)\]]+")
+_SECRET = re.compile(r"(?i)\b(cookie|set-cookie|authorization|token|signature|sessionid|secret|api[_-]?key)"
+                     r"\s*[:=]\s*[^\s;,]+")
+
+
+def sanitize_error(text, limit=300) -> str:
+    """Error text for status files: no URL queries or fragments, no cookie or token values."""
+    value = _URL.sub(lambda m: m.group(0).split("?", 1)[0].split("#", 1)[0], str(text or ""))
+    value = _SECRET.sub(lambda m: m.group(1) + "=[redacted]", value)
+    value = " ".join(value.split())
+    return value[: limit - 1] + "…" if len(value) > limit else value
+
+
+def workflow_outcomes(items):
+    """Per-platform workflow outcome counts and alerts for the heartbeat.
+
+    A capture failure is a failed or blocked item that never captured media. A platform
+    with ALERT_AFTER_FAILURES or more of them in a row (newest first) is listed in alerts.
+    """
+    platforms, terminal = {}, {}
+    for item in items:
+        name = item.get("platform") or "unknown"
+        entry = platforms.setdefault(name, {"completed": 0, "partial": 0, "blocked": 0, "failed": 0,
+                                            "in_progress": 0, "by_error_code": {}})
+        state = item.get("state")
+        entry[state if state in TERMINAL_STATES else "in_progress"] += 1
+        if state in {"blocked", "failed"}:
+            code = item.get("error_code") or "unknown"
+            entry["by_error_code"][code] = entry["by_error_code"].get(code, 0) + 1
+        if state in TERMINAL_STATES and item.get("error_code") not in NEUTRAL_CODES:
+            terminal.setdefault(name, []).append(item)
+    alerts = []
+    for name, finished in terminal.items():
+        finished.sort(key=lambda item: item.get("finished_at") or item.get("updated_at") or 0, reverse=True)
+        streak = []
+        for item in finished:
+            if item.get("state") in {"blocked", "failed"} and not item.get("captured_at"):
+                streak.append(item)
+            else:
+                break
+        if len(streak) >= ALERT_AFTER_FAILURES:
+            alerts.append({"platform": name, "consecutive_capture_failures": len(streak),
+                           "last_error_code": streak[0].get("error_code") or "unknown",
+                           "last_failure_at": streak[0].get("finished_at") or streak[0].get("updated_at")})
+    return platforms, alerts
 
 
 def _job_not_found_error():
@@ -43,13 +98,20 @@ class CaptureResumeBackend:
             return self.client.get(item["capture_job_id"])
         except _job_not_found_error():
             # No service record: the service lost its state, or the ID was never a service job.
-            return {"status": "missing"}
+            return {"status": "missing", "error_code": "not_found"}
 
     @staticmethod
     def needs_recapture(state):
-        return bool(state) and (state.get("status") in {"expired", "missing"} or
-                                state.get("status") == "failed" and
-                                state.get("error") == "capture interrupted by service restart")
+        """True when the service lost this job's state. Decided by status and error_code."""
+        if not state:
+            return False
+        if state.get("status") in {"expired", "missing"}:
+            return True
+        if state.get("status") != "failed":
+            return False
+        if state.get("error_code"):
+            return state["error_code"] in RECAPTURE_CODES
+        return state.get("error") == LEGACY_RESTART_ERROR  # uncoded record from an older service
 
     def capture(self, item, save):
         if self.needs_recapture(self.capture_state(item)):
@@ -120,12 +182,20 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
                     atomic_json(store.root / "last-prune.json", {"at": time.time(), **report})
                     request.unlink(missing_ok=True)
                     next_prune = time.monotonic() + 3600
-                atomic_json(store.root / "heartbeat.json", {"at": time.time(), "pid": os.getpid(),
-                            "owns_workflow_worker": daemon is not None, "requests": len(store.requests()),
-                            "jobs": len(store.jobs())})
+                beat = {"at": time.time(), "pid": os.getpid(),
+                        "owns_workflow_worker": daemon is not None, "requests": len(store.requests()),
+                        "jobs": len(store.jobs())}
+                try:
+                    beat["outcomes"], beat["alerts"] = workflow_outcomes(workflow.items())
+                except Exception as exc:
+                    beat.update(outcomes={}, alerts=[], outcomes_error=sanitize_error(f"{type(exc).__name__}: {exc}"))
+                atomic_json(store.root / "heartbeat.json", beat)
             except Exception as exc:
-                atomic_json(store.root / "worker-error.json", {"at": time.time(), "error_type": type(exc).__name__})
-                print(f"durable-video worker cycle failed: {type(exc).__name__}", flush=True)
+                detail = sanitize_error(str(exc))
+                atomic_json(store.root / "worker-error.json", {"at": time.time(), "error_type": type(exc).__name__,
+                                                               "error": detail})
+                print(f"durable-video worker cycle failed: {type(exc).__name__}" + (f": {detail}" if detail else ""),
+                      flush=True)
             if once:
                 break
             stop.wait(5)

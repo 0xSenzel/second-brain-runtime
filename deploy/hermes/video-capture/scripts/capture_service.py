@@ -1,4 +1,4 @@
-"""Private, single-worker capture service. No Hermes dependencies or credentials."""
+"""Private capture service (one worker by default). No Hermes dependencies or credentials."""
 from __future__ import annotations
 
 import json
@@ -15,9 +15,12 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import capture_platforms
+from capture_classify import classify_exception, result_failure, stored_failure_code
+from capture_errors import CaptureError
+from capture_index import JobIndex
 from youtube_urls import MAX_MEDIA_BYTES, parse_youtube_url
 
 MEDIA_ROOT = Path("/opt/data/cache/videos")
@@ -28,6 +31,7 @@ YOUTUBE_MEDIA_LIMIT = MAX_MEDIA_BYTES
 TEMPORARY_MEDIA_LIMIT = 2 * 1024 * 1024 * 1024
 MIN_CAPTURE_FREE_BYTES = YOUTUBE_MEDIA_LIMIT + TEMPORARY_MEDIA_LIMIT + 256 * 1024 * 1024
 MAX_PENDING_JOBS = 16
+MAX_LONG_POLL_SECONDS = 30
 
 
 class CaptureBusy(Exception):
@@ -117,7 +121,7 @@ def run_capture(url, outdir, progress_path, cancel_event=None):
                             "post_metadata_verified": False, "error_code": "timeout",
                             "error": "YouTube capture exceeded the one-hour worker deadline.",
                         }
-                    raise RuntimeError("capture process exceeded its one-hour worker deadline")
+                    raise CaptureError("timeout", "capture process exceeded its one-hour worker deadline")
                 if platform == "youtube":
                     temporary_total = 0
                     final_total = 0
@@ -165,27 +169,68 @@ def run_capture(url, outdir, progress_path, cancel_event=None):
 
 
 class CaptureJobs:
-    def __init__(self, state_root=STATE_ROOT, media_root=MEDIA_ROOT, *, runner=run_capture):
+    def __init__(self, state_root=STATE_ROOT, media_root=MEDIA_ROOT, *, runner=run_capture, workers=None):
         self.state_root = Path(state_root)
         self.media_root = Path(media_root)
         self.job_root = self.state_root / "jobs"
         self.job_root.mkdir(parents=True, exist_ok=True)
         self.media_root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
-        self.active = None
-        self.worker_running = False
+        self.changed = threading.Condition(self.lock)
+        self.workers = self._worker_count(workers)
+        self.running = {}  # job ID -> platform; at most one job per platform
         self.runner = runner
         self.pending = []
+        self._queued_platform = {}
         self.cancel_events = {}
-        for path in self.job_root.glob("*/job.json"):
+        self.started_at = time.time()
+        self.stats = {}
+        self.index = JobIndex(self.state_root / "jobs.sqlite3")
+        self._recover()
+        with self.lock:
+            self._dispatch_locked()
+        threading.Thread(target=self._cleanup_loop, daemon=True, name="capture-cleanup").start()
+
+    @staticmethod
+    def _worker_count(workers):
+        if workers is None:
+            try:
+                workers = int(os.environ.get("CAPTURE_WORKERS", "1"))
+            except ValueError:
+                workers = 1
+        return max(1, min(int(workers), 8))
+
+    @property
+    def active(self):
+        return next(iter(self.running), None)
+
+    @property
+    def worker_running(self):
+        return bool(self.running)
+
+    def _index(self, job):
+        canonical = job.get("canonical_id")
+        if not canonical and job.get("url"):
+            try:
+                canonical = _canonical_identity(job["url"], job.get("platform"))
+            except (ValueError, TypeError):
+                canonical = None
+        self.index.upsert(job, canonical)
+
+    def _recover(self):
+        """Rebuild the index from job.json (the source of truth) and re-queue what was waiting."""
+        self.index.reset()
+        for path in sorted(self.job_root.glob("*/job.json")):
             job = json.loads(path.read_text())
             if job["status"] == "running":
-                job.update(status="failed", error="capture interrupted by service restart", finished_at=time.time())
+                job.update(status="failed", error="capture interrupted by service restart",
+                           error_code="service_restart", finished_at=time.time())
                 self.save(job)
-            elif job["status"] == "queued":
-                self.pending.append(job["id"])
-        self._start_worker_locked()
-        threading.Thread(target=self._cleanup_loop, daemon=True, name="capture-cleanup").start()
+            else:
+                self._index(job)
+        for job_id, platform in self.index.queued():
+            self.pending.append(job_id)
+            self._queued_platform[job_id] = platform
 
     def directory(self, job_id):
         if not re.fullmatch(r"[0-9a-f]{32}", job_id):
@@ -198,6 +243,7 @@ class CaptureJobs:
         temporary = directory / "job.json.tmp"
         temporary.write_text(json.dumps(job, ensure_ascii=False, indent=2) + "\n")
         temporary.replace(directory / "job.json")
+        self._index(job)
 
     def get(self, job_id):
         with self.lock:
@@ -226,6 +272,10 @@ class CaptureJobs:
                         job["progress"] = event
                         break
             self._backfill_checksum(job)
+            # Records saved before error codes existed still report a code.
+            code = stored_failure_code(job)
+            if code and not job.get("error_code"):
+                job["error_code"] = code
             return job
 
     def _backfill_checksum(self, job, *, verify=False):
@@ -241,7 +291,8 @@ class CaptureJobs:
             return
         digest = _sha256(path)
         if recorded and recorded != digest:
-            job.update(status="failed", error="captured media checksum changed after verification")
+            job.update(status="failed", error="captured media checksum changed after verification",
+                       error_code="verification_failed")
             self.save(job)
             return
         if not recorded:
@@ -299,8 +350,11 @@ class CaptureJobs:
 
     def prune(self):
         with self.lock:
-            for path in self.job_root.glob("*/job.json"):
-                job = json.loads(path.read_text())
+            for job_id in self.index.expirable(time.time() - RETENTION_SECONDS):
+                try:
+                    job = json.loads((self.directory(job_id) / "job.json").read_text())
+                except (OSError, ValueError):
+                    continue
                 if (job["status"] not in {"complete", "failed", "cancelled"}
                         or time.time() - job.get("finished_at", time.time()) < RETENTION_SECONDS):
                     continue
@@ -310,7 +364,8 @@ class CaptureJobs:
                 if (job.get("owns_media") is True and media.is_dir() and not media.is_symlink()
                         and not (media / ".pinned-for-review").exists()):
                     shutil.rmtree(media)
-                job.update(status="expired", error="scratch media expired after six hours; capture again")
+                job.update(status="expired", error="scratch media expired after six hours; capture again",
+                           error_code="expired")
                 self.save(job)
 
     def _cleanup_loop(self):
@@ -322,53 +377,73 @@ class CaptureJobs:
                 # A cleanup failure must not stop the capture worker.
                 continue
 
-    def _start_worker_locked(self):
-        if self.active is None and self.pending and not self.worker_running:
-            self.worker_running = True
-            threading.Thread(target=self._worker_loop, daemon=True, name="capture-queue").start()
+    def _record_outcome(self, job):
+        """Count one finished job for /health. Cancellations are neither successes nor failures."""
+        entry = self.stats.setdefault(job.get("platform") or "unknown", {
+            "completed": 0, "failed": {}, "last_failure": None, "consecutive_failures": 0})
+        if job.get("status") == "complete":
+            entry["completed"] += 1
+            entry["consecutive_failures"] = 0
+        elif job.get("status") == "failed":
+            code = job.get("error_code") or "collector_failed"
+            entry["failed"][code] = entry["failed"].get(code, 0) + 1
+            entry["last_failure"] = {"code": code, "at": time.time()}
+            entry["consecutive_failures"] += 1
 
-    def _worker_loop(self):
-        while True:
-            with self.lock:
-                job = None
-                while self.pending:
-                    job_id = self.pending.pop(0)
-                    try:
-                        candidate = self.get(job_id)
-                    except (ValueError, FileNotFoundError):
-                        continue
-                    if candidate.get("status") == "queued":
-                        job = candidate
-                        break
-                if job is None:
-                    self.active = None
-                    self.worker_running = False
-                    return
-                free = shutil.disk_usage(self.media_root).free
-                if free < MIN_CAPTURE_FREE_BYTES:
-                    job.update(status="failed", error="insufficient free space for a bounded 2 GiB final file and 2 GiB temporary merge budget",
-                               finished_at=time.time(), error_code="insufficient_space")
-                    self.save(job)
-                    continue
-                job.update(status="running", started_at=time.time())
-                self.active = job["id"]
-                self.cancel_events[job["id"]] = threading.Event()
+    def health(self):
+        with self.lock:
+            return {"status": "ready", "active_job": self.active, "active_jobs": list(self.running),
+                    "queued_jobs": len(self.pending), "worker_running": self.worker_running,
+                    "workers": self.workers, "since": self.started_at,
+                    "platforms": json.loads(json.dumps(self.stats))}
+
+    def _dispatch_locked(self):
+        """Start queued jobs while a worker slot is free; at most one running job per platform."""
+        while len(self.running) < self.workers:
+            busy = set(self.running.values())
+            picked = next((job_id for job_id in self.pending
+                           if self._queued_platform.get(job_id) not in busy), None)
+            if picked is None:
+                return
+            self.pending.remove(picked)
+            self._queued_platform.pop(picked, None)
+            try:
+                job = self.get(picked)
+            except (ValueError, FileNotFoundError):
+                continue
+            if job.get("status") != "queued":
+                continue
+            free = shutil.disk_usage(self.media_root).free
+            if free < MIN_CAPTURE_FREE_BYTES:
+                job.update(status="failed", error="insufficient free space for a bounded 2 GiB final file and 2 GiB temporary merge budget",
+                           finished_at=time.time(), error_code="insufficient_space")
                 self.save(job)
-            self._run(job, self.cancel_events[job["id"]])
+                self._record_outcome(job)
+                self.changed.notify_all()
+                continue
+            job.update(status="running", started_at=time.time())
+            self.running[job["id"]] = job.get("platform")
+            event = self.cancel_events[job["id"]] = threading.Event()
+            self.save(job)
+            self.changed.notify_all()
+            threading.Thread(target=self._run, args=(job, event), daemon=True, name="capture-" + job["id"][:8]).start()
 
     def submit(self, url):
         platform = validate_capture_url(url)
         canonical_id = _canonical_identity(url, platform)
+        alias = canonical_id if canonical_id.startswith("alias:") else None
         with self.lock:
             self.prune()
-            for path in self.job_root.glob("*/job.json"):
-                existing = json.loads(path.read_text())
+            for job_id in self.index.candidates(platform, canonical_id, alias):
+                try:
+                    existing = json.loads((self.directory(job_id) / "job.json").read_text())
+                except (OSError, ValueError):
+                    continue
                 old_platform = existing.get("platform")
                 try:
                     old_id = existing.get("canonical_id") or _canonical_identity(existing.get("url", ""), old_platform)
                 except (ValueError, TypeError):
                     continue
-                alias = canonical_id if canonical_id.startswith("alias:") else None
                 matches_identity = old_id == canonical_id
                 matches_alias = alias and alias in existing.get("submitted_aliases", [])
                 if old_platform != platform or not (matches_identity or matches_alias):
@@ -403,16 +478,20 @@ class CaptureJobs:
                    "submitted_aliases": [canonical_id] if canonical_id.startswith("alias:") else []}
             self.save(job)
             self.pending.append(job["id"])
-            self._start_worker_locked()
+            self._queued_platform[job["id"]] = platform
+            self._dispatch_locked()
             return dict(job)
 
     def cancel(self, job_id):
         with self.lock:
             job = self.get(job_id)
             if job.get("status") == "queued":
-                job.update(status="cancelled", error="capture cancelled before it started", finished_at=time.time())
+                job.update(status="cancelled", error="capture cancelled before it started",
+                           error_code="cancelled", finished_at=time.time())
                 self.pending = [item for item in self.pending if item != job_id]
+                self._queued_platform.pop(job_id, None)
                 self.save(job)
+                self.changed.notify_all()
                 return job
             if job.get("status") != "running":
                 return job
@@ -427,6 +506,17 @@ class CaptureJobs:
                 return state
             time.sleep(0.05)
         raise RuntimeError("capture worker did not stop after cancellation request")
+
+    def wait_for(self, job_id, timeout):
+        """Return the job once it leaves queued/running, or after timeout seconds (at most 30)."""
+        deadline = time.monotonic() + max(0.0, min(float(timeout), MAX_LONG_POLL_SECONDS))
+        with self.lock:
+            while True:
+                job = self.get(job_id)
+                remaining = deadline - time.monotonic()
+                if job.get("status") not in {"queued", "running"} or remaining <= 0:
+                    return job
+                self.changed.wait(remaining)
 
     def _run(self, job, cancel_event):
         try:
@@ -464,19 +554,29 @@ class CaptureJobs:
                         job["submitted_aliases"].append(alias)
             cancelled = cancel_event.is_set() or result.get("status") == "cancelled"
             job.update(result=result, status="cancelled" if cancelled else "complete" if result.get("ok") is True else "failed")
+            if job["status"] != "complete":
+                code, message = result_failure(result, cancelled=cancelled)
+                job.update(error_code=code, error=message)
         except Exception as exc:
-            # Browser/client errors can contain signed URLs. Detailed browser
-            # logs stay in the private state volume, not the HTTP response.
-            job.update(status="failed", error=f"capture worker failed: {type(exc).__name__}; inspect service logs")
+            # Browser/client errors can contain signed URLs. The stored message has URL
+            # queries, cookies, and tokens removed; raw detail stays in the private logs.
+            code, message = classify_exception(exc)
+            job.update(status="failed", error=message, error_code=code)
             with (self.directory(job["id"]) / "progress.jsonl").open("a") as progress:
-                progress.write(json.dumps({"stage": "worker_failed", "error_type": type(exc).__name__}) + "\n")
+                progress.write(json.dumps({"stage": "worker_failed", "error_type": type(exc).__name__,
+                                           "error_code": code}) + "\n")
         finally:
             with self.lock:
-                job["finished_at"] = time.time()
-                self.save(job)
-                self.active = None
-                self.cancel_events.pop(job["id"], None)
-                self._start_worker_locked()
+                try:
+                    job["finished_at"] = time.time()
+                    self.save(job)
+                    self._record_outcome(job)
+                finally:
+                    # Free the worker slot even if the state write failed.
+                    self.running.pop(job["id"], None)
+                    self.cancel_events.pop(job["id"], None)
+                    self.changed.notify_all()
+                    self._dispatch_locked()
 
 
 def make_server(jobs, *, host="0.0.0.0", port=8080):
@@ -493,16 +593,27 @@ def make_server(jobs, *, host="0.0.0.0", port=8080):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path == "/health":
-                self.reply(200, {"status": "ready", "active_job": jobs.active,
-                                 "queued_jobs": len(jobs.pending),
-                                 "worker_running": jobs.worker_running})
+            parts = urlsplit(self.path)
+            if parts.path == "/health":
+                self.reply(200, jobs.health())
                 return
-            if not self.path.startswith("/jobs/"):
+            if not parts.path.startswith("/jobs/"):
                 self.reply(404, {"error": "unknown endpoint"})
                 return
             try:
-                self.reply(200, jobs.get(self.path.removeprefix("/jobs/")))
+                job_id = parts.path.removeprefix("/jobs/")
+                wait = parse_qs(parts.query).get("wait", [None])[0]
+                if wait is not None:
+                    try:
+                        wait = float(wait)
+                    except ValueError:
+                        self.reply(400, {"error": "wait must be a number of seconds"})
+                        return
+                if wait is None:
+                    self.reply(200, jobs.get(job_id))
+                else:
+                    jobs.directory(job_id)  # reject malformed IDs before waiting
+                    self.reply(200, jobs.wait_for(job_id, wait))
             except (ValueError, FileNotFoundError):
                 self.reply(404, {"error": "capture job not found"})
 
