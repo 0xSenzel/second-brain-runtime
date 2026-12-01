@@ -609,14 +609,45 @@ class ProcessVideoTests(unittest.TestCase):
              patch.dict(os.environ, {"VIDEO_CAPTURE_URL": "http://127.0.0.1:8080"}):
             self.assertTrue(pipeline._remote_processing_allowed(job, None))
             original.unlink()  # The six-hour scratch file expires; service provenance remains.
-            record.update(status="expired", error="scratch media expired after six hours; capture again")
+            record.update(status="expired", error="scratch media expired after six hours; capture again",
+                          error_code="expired")
             self.assertTrue(pipeline._remote_processing_allowed(job, None))
+            # Must fail: a job that failed for another reason is not an expired verified capture.
+            record.update(error_code="verification_failed")
+            self.assertFalse(pipeline._remote_processing_allowed(job, None))
+            record.update(error_code="expired")
             altered = retained.with_name("altered.mp4")
             altered.write_bytes(b"tampered bytes")
             forged = {**job, "source_file": str(altered),
                       "source_sha256": pipeline._sha256(altered),
                       "provenance": {**job["provenance"], "capture_sha256": pipeline._sha256(altered)}}
             self.assertFalse(pipeline._remote_processing_allowed(forged, None))
+
+    def test_a_tiktok_capture_job_is_accepted_and_a_carousel_is_not(self):
+        pipeline = load_script()
+        job_id, post = "e" * 32, "7714074422688238887"
+        media_dir = self.root / job_id
+        media_dir.mkdir()
+        media = media_dir / f"{post}.mp4"
+        media.write_bytes(b"tiktok video bytes")
+        digest = pipeline._sha256(media)
+        result = {"ok": True, "status": "complete", "platform": "tiktok", "kind": "video", "post_id": post,
+                  "final_url": f"https://www.tiktok.com/@a/video/{post}", "file": str(media),
+                  "bytes": media.stat().st_size, "sha256": digest,
+                  "source_verification": "matched-tiktok-post-id-post-metadata-media-field"}
+        service_job = {"id": job_id, "status": "complete", "platform": "tiktok", "canonical_id": post,
+                       "url": "https://vt.tiktok.com/ZSsmxvE6n/", "result": result}
+        client_module = types.SimpleNamespace(CaptureClient=lambda _base: types.SimpleNamespace(get=lambda _id: service_job))
+        with patch.dict(sys.modules, {"capture_remote": client_module}), \
+             patch.dict(os.environ, {"VIDEO_CAPTURE_URL": "http://127.0.0.1:8080"}):
+            source, provenance, policy = pipeline._capture_job_source(job_id)
+            self.assertEqual(source, media.resolve())
+            self.assertEqual((provenance["platform"], provenance["sha256"]), ("tiktok", digest))
+            self.assertTrue(policy["remote_processing_allowed"])
+            service_job["result"] = {**result, "kind": "note", "files": [str(media)]}
+            service_job.pop("record", None)
+            with self.assertRaisesRegex(RuntimeError, "verified video"):
+                pipeline._capture_job_source(job_id)
 
     def test_verified_capture_reuses_decode_evidence_but_remote_flag_does_not_skip_local_decode(self):
         pipeline = load_script()

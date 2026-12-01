@@ -281,66 +281,52 @@ def _safe_capture_report(report: dict) -> dict:
 
 def _capture_source(source_text: str) -> tuple[Path, dict, dict]:
     extractor = _load_extractor()
-    from youtube_urls import is_youtube_host
-    host = (urlsplit(source_text).hostname or "").lower().rstrip(".")
-    source = (extractor._capture_youtube_url(source_text) if is_youtube_host(host)
-              else extractor._capture_social_url(source_text))
+    source = extractor.capture_url(source_text)
     return Path(source["file"]).resolve(), source, {
         "remote_processing_allowed": True,
         "source_class": "validated_public_capture",
-        "basis": "capture service report validated by the installed extractor",
+        "basis": "capture service record checked by the installed extractor",
     }
 
 
+def _service_record(job: dict) -> dict | None:
+    """The capture record of a service job, built from the stored result for older jobs."""
+    import capture_platforms
+    return job.get("record") or capture_platforms.record_for(job)
+
+
 def _capture_job_source(job_id: str) -> tuple[Path, dict, dict]:
-    """Resolve a public capture through the trusted service report, not a manifest flag."""
+    """Resolve a public capture through the trusted service record, not a manifest flag."""
     if not re.fullmatch(r"[0-9a-f]{32}", job_id):
         raise ValueError("Capture job ID must contain 32 lowercase hexadecimal characters")
     from capture_remote import CaptureClient
     base = os.environ.get("VIDEO_CAPTURE_URL")
     if not base:
         raise RuntimeError("VIDEO_CAPTURE_URL is required to load a verified capture job")
-    record = CaptureClient(base).get(job_id)
-    result = record.get("result") or {}
-    if record.get("status") != "complete" or result.get("ok") is not True:
-        raise RuntimeError("Capture job is not a completed verified capture")
-    platform = record.get("platform")
-    canonical_id = str(result.get("video_id") if platform == "youtube" else result.get("post_id") or "")
-    canonical_url = result.get("canonical_url") if platform == "youtube" else result.get("final_url")
-    integrity = result.get("integrity") or {}
-    digest = result.get("sha256") or integrity.get("sha256")
-    is_youtube = platform == "youtube"
-    integrity_ok = (integrity.get("full_audio_video_decode") is True
-                    and integrity.get("video_id_matches") is True) if is_youtube else integrity.get("full_decode") is True
-    try:
-        reported_size = int(result.get("bytes"))
-    except (TypeError, ValueError):
-        raise RuntimeError("Capture service report has no valid media size") from None
-    if (record.get("id") != job_id
-            or record.get("canonical_id") != canonical_id
-            or result.get("platform") != platform or not canonical_id
-            or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
-            or result.get("media_source_verified") is not True
-            or result.get("post_metadata_verified") is not True
-            or not integrity_ok
-            or (is_youtube and result.get("availability") != "public")
-            or (not is_youtube and result.get("source_verification") != "matched-aweme-detail-media-full-decode")):
-        raise RuntimeError("Capture service report does not prove a public, complete, checksummed source")
-    source = Path(result.get("file", "")).resolve()
+    job = CaptureClient(base).get(job_id)
+    record = _service_record(job) if job.get("status") == "complete" else None
+    if not record or job.get("id") != job_id or record.get("kind") != "video" or not record.get("assets"):
+        raise RuntimeError("Capture job is not a completed, verified video capture")
+    asset = record["assets"][0]
+    digest = str(asset.get("sha256") or "")
+    canonical_id = str(record.get("canonical_id") or "")
+    if (not canonical_id or job.get("canonical_id") != canonical_id or record.get("platform") != job.get("platform")
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+        raise RuntimeError("Capture service record does not prove a complete, checksummed source")
+    source = Path(asset.get("path", "")).resolve()
     if (source.parent.name != job_id or source.stem != canonical_id
-            or not source.is_file() or source.stat().st_size != reported_size
+            or not source.is_file() or source.stat().st_size != asset.get("bytes")
             or _sha256(source) != digest):
         raise RuntimeError("Capture media is missing or does not match the trusted service checksum")
-    original_url = record.get("url")
+    extractor = _load_extractor()
     provenance = {
-        **result, "capture_job": job_id, "capture_original_submitted_url": original_url,
-        "submitted_url": original_url, "canonical_url": canonical_url,
-        "video_id": canonical_id, "post_id": canonical_id,
+        **extractor.source_from_record(record), "capture_job": job_id,
+        "capture_original_submitted_url": job.get("url"), "submitted_url": job.get("url"),
         "capture_media_path": str(source), "sha256": digest,
     }
     return source, provenance, {
         "remote_processing_allowed": True, "source_class": "validated_public_capture",
-        "basis": "trusted capture service report, canonical identity, full-decode evidence, and SHA-256",
+        "basis": "trusted capture service record, canonical identity, and SHA-256",
     }
 
 
@@ -784,38 +770,28 @@ def _remote_processing_allowed(job: dict, extractor) -> bool:
     if not base:
         return False
     try:
-        record = CaptureClient(base).get(job_id)
-        result = record.get("result") or {}
-        service_status = record.get("status")
-        if service_status not in {"complete", "expired"} or result.get("ok") is not True:
+        service_job = CaptureClient(base).get(job_id)
+        service_status = service_job.get("status")
+        record = _service_record(service_job) if service_status in {"complete", "expired"} else None
+        if not record or record.get("kind") != "video" or not record.get("assets"):
             return False
         platform = provenance.get("platform")
-        result_id = result.get("video_id") if platform == "youtube" else result.get("post_id")
-        result_url = result.get("canonical_url") if platform == "youtube" else result.get("final_url")
-        if (record.get("id") != job_id or record.get("platform") != platform
-                or record.get("canonical_id") != provenance.get("video_id")
-                or result.get("platform") != platform
-                or str(result_id) != str(provenance.get("video_id"))
-                or record.get("url") != provenance.get("capture_original_submitted_url")
-                or result_url != provenance.get("canonical_url")
-                or str(Path(result.get("file", "")).resolve()) != str(Path(provenance.get("capture_media_path", "")).resolve())):
+        if (service_job.get("id") != job_id or service_job.get("platform") != platform
+                or record.get("platform") != platform
+                or service_job.get("canonical_id") != provenance.get("video_id")
+                or record.get("canonical_id") != str(provenance.get("video_id"))
+                or service_job.get("url") != provenance.get("capture_original_submitted_url")
+                or record.get("canonical_url") != provenance.get("canonical_url")):
             return False
-        integrity = result.get("integrity") or {}
-        is_youtube = provenance.get("platform") == "youtube"
-        integrity_ok = (integrity.get("full_audio_video_decode") is True
-                        and integrity.get("video_id_matches") is True) if is_youtube else integrity.get("full_decode") is True
-        if (result.get("media_source_verified") is not True
-                or result.get("post_metadata_verified") is not True
-                or (is_youtube and result.get("availability") != "public")
-                or (not is_youtube and result.get("source_verification") != "matched-aweme-detail-media-full-decode")
-                or not integrity_ok):
+        asset = record["assets"][0]
+        original = Path(str(asset.get("path") or ""))
+        if str(original.resolve()) != str(Path(provenance.get("capture_media_path", "")).resolve()):
             return False
-        original = Path(provenance["capture_media_path"])
         retained = Path(job["source_file"])
         if (not retained.is_file() or original.parent.name != job_id
                 or original.stem != str(provenance.get("video_id"))):
             return False
-        trusted_digest = result.get("sha256") or integrity.get("sha256")
+        trusted_digest = asset.get("sha256")
         if not trusted_digest:
             job["provenance_verification_error"] = "legacy capture report has no trusted SHA-256; remote analysis is blocked"
             _atomic_json(Path(job["job_dir"]) / "manifest.json", job)
@@ -824,14 +800,9 @@ def _remote_processing_allowed(job: dict, extractor) -> bool:
         original_exists = original.is_file()
         if service_status == "complete" and not original_exists:
             return False
-        if original_exists:
-            try:
-                reported_size = int(result.get("bytes"))
-            except (TypeError, ValueError):
-                return False
-            if (original.stat().st_size != reported_size or _sha256(original) != trusted_digest):
-                return False
-        if service_status == "expired" and "scratch media expired after six hours" not in str(record.get("error", "")):
+        if original_exists and (original.stat().st_size != asset.get("bytes") or _sha256(original) != trusted_digest):
+            return False
+        if service_status == "expired" and service_job.get("error_code") != "expired":
             return False
         return (trusted_digest == provenance.get("capture_sha256") == retained_digest
                 == job.get("source_sha256"))

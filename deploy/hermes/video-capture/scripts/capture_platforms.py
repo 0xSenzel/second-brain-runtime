@@ -52,8 +52,17 @@ def detect(url: str, default: str | None = None) -> str:
     raise ValueError(f"URL host is not an allowlisted capture domain ({names})")
 
 
+def recognizes(url: str) -> bool:
+    """True when a registered platform serves ``url``'s host. Telegram intake uses this.
+
+    Intake recognizes the link only; the workflow validates it, so a bad link of a known
+    platform gets a visible ``unsupported`` result instead of being ignored.
+    """
+    return detect(url, default="") != ""
+
+
 def accepts(url: str) -> bool:
-    """True when some platform accepts ``url`` for capture. Telegram intake uses this."""
+    """True when some platform accepts ``url`` for capture."""
     try:
         get(detect(url)).validate_url(url)
     except ValueError:

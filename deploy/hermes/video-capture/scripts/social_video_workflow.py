@@ -255,11 +255,9 @@ class Runtime:
             record = client.submit(item['original_url'], platform=item['platform'])
             job_id = record['id']
             save(capture_job_id=job_id)
-        # Existing validators still prove post identity, first-party origin, and decode.
+        # The service verified the capture; the extractor checks job ownership and the record's hash.
         try:
-            capture = (self.extractor._capture_youtube_url(item['original_url'], capture_job_id=job_id)
-                    if item['platform'] == 'youtube' else
-                    self.extractor._capture_social_url(item['original_url'], capture_job_id=job_id))
+            capture = self.extractor.capture_url(item['original_url'], capture_job_id=job_id)
         except CaptureError:
             raise
         except RuntimeError as exc:

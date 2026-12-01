@@ -64,13 +64,15 @@ class TikTokServiceCaptureTests(unittest.TestCase):
 
         with patch.object(capture_remote.CaptureClient, "submit", submit), \
                 patch.object(capture_remote.CaptureClient, "wait", wait), \
-                patch.object(capture_remote.CaptureClient, "get", lambda client, waited_id: job or self.job):
+                patch.object(capture_remote.CaptureClient, "get", lambda client, waited_id: {
+                    "status": "complete", "result": dict(result or self.result), **(job or self.job)}):
             return extractor._capture_social_url(URL, capture_job_id=job_id), calls
 
     def test_tiktok_waits_on_the_saved_service_job_in_process(self):
         capture, calls = self.capture()
         self.assertEqual(calls, [("wait", JOB, URL)])
-        self.assertEqual(capture["integrity"], {"status": "captured", "bytes": self.media.stat().st_size,
+        # TikTok is not decoded at capture; Hermes decodes the full file before analysis.
+        self.assertEqual(capture["integrity"], {"full_decode": False, "bytes": self.media.stat().st_size,
                                                 "sha256": self.digest})
         self.assertEqual(capture["media_source"]["download_host"], "v16-webapp-prime.tiktokcdn.com")
         self.assertEqual(capture["capture_job"], JOB)
@@ -120,6 +122,19 @@ class TikTokServiceCaptureTests(unittest.TestCase):
         carousel = {key: value for key, value in self.result.items() if key != "file"}
         with self.assertRaisesRegex(RuntimeError, "only videos"):
             self.capture(result={**carousel, "kind": "note", "files": ["a"]})
+
+    def test_the_source_comes_from_the_capture_record(self):
+        source, _ = self.capture()
+        self.assertEqual((source["platform"], source["kind"], source["source_type"]), ("tiktok", "video", "social_url"))
+        self.assertEqual((source["post_id"], source["sha256"]), (POST, self.digest))
+        self.assertEqual(source["media_source"]["download_host"], "v16-webapp-prime.tiktokcdn.com")
+
+    def test_a_carousel_is_unsupported_not_a_collector_failure(self):
+        from capture_errors import CaptureError
+        carousel = {key: value for key, value in self.result.items() if key != "file"}
+        with self.assertRaises(CaptureError) as caught:
+            self.capture(result={**carousel, "kind": "note", "files": ["a"]})
+        self.assertEqual(caught.exception.code, "unsupported")
 
     def test_no_local_browser_runner_remains(self):
         source = (SCRIPTS / "extract_video_info.py").read_text()

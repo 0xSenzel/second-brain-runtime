@@ -98,6 +98,7 @@ class IntegratedExtractorTests(unittest.TestCase):
                 "media_source_verified": True, "post_metadata_verified": True,
                 "source_verification": "matched-youtube-video-id-duration-full-audio-video-decode",
                 "integrity": {"full_audio_video_decode": True}, "capture_job": "a" * 32,
+                "sha256": __import__("hashlib").sha256(b"fixture").hexdigest(),
             }
             media_info = {
                 "duration_seconds": 1.0, "size_bytes": 7, "has_video": True,
@@ -108,7 +109,7 @@ class IntegratedExtractorTests(unittest.TestCase):
             load_tools = lambda: (lambda *_args: {}, lambda *_args: {},
                                   lambda: {"stt": {"provider": "local"}})
             with (
-                patch.object(module, "_capture_youtube_url", return_value=source) as capture,
+                patch.object(module, "capture_url", return_value=source) as capture,
                 patch.object(module, "probe_media", return_value={}),
                 patch.object(module, "validate_media_info", return_value=media_info),
                 patch.object(module, "verify_full_decode"),
@@ -133,6 +134,24 @@ class IntegratedExtractorTests(unittest.TestCase):
         self.assertEqual(result["transcription"]["status"], "complete")
         self.assertEqual(result["visual_analysis"]["status"], "complete")
         self.assertEqual(result["status"], "complete")
+
+    def test_captured_media_that_changed_after_capture_is_refused(self):
+        # Must fail for every platform: analysis binds to the SHA-256 in the capture record.
+        module = load(ROOT / "scripts/extract_video_info.py")
+        with tempfile.TemporaryDirectory() as directory:
+            media = Path(directory) / "7700306112087723314.mp4"
+            media.write_bytes(b"changed bytes")
+            source = {"platform": "douyin", "kind": "video", "file": str(media), "sha256": "0" * 64}
+            media_info = {"duration_seconds": 1.0, "size_bytes": 13, "has_video": True, "has_audio": True}
+            with (
+                patch.object(module, "capture_url", return_value=source),
+                patch.object(module, "probe_media", return_value={}),
+                patch.object(module, "validate_media_info", return_value=media_info),
+                patch.object(module, "verify_full_decode"),
+                patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]),
+                self.assertRaisesRegex(RuntimeError, "changed after capture"),
+            ):
+                module.extract_video_info("https://www.douyin.com/video/7700306112087723314")
 
 
 class ShortVisualSheetTests(unittest.TestCase):
