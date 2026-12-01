@@ -304,7 +304,7 @@ async def capture(url, outdir):
                             continue
                         try:
                             response = await guarded_get(ctx.request, candidate, headers={"Referer": page.url}, timeout=60000)
-                            if not response.ok:
+                            if not response.ok or declared_too_large(response, TIKTOK.max_bytes // TIKTOK.max_assets):
                                 continue
                             image = await response.body()
                         except Exception:
@@ -343,6 +343,9 @@ async def capture(url, outdir):
                     response = await guarded_get(ctx.request, media_url, headers={"Referer": page.url}, timeout=60000)
                     if not response.ok:
                         continue
+                    if declared_too_large(response, TIKTOK.max_bytes):
+                        out["error_code"] = "size_limit_exceeded"
+                        continue
                     body = await response.body()
                 except Exception:
                     continue
@@ -367,10 +370,20 @@ async def capture(url, outdir):
                 )
                 break
             if not out["ok"]:
-                out["error"] = "verified media could not be downloaded"
+                out["error"] = ("TikTok media exceeded the size limit" if out.get("error_code") == "size_limit_exceeded"
+                                else "verified media could not be downloaded")
             return out
         finally:
             await browser.close()
+
+
+def declared_too_large(response, limit):
+    """True when the response declares a body larger than ``limit``; checked before reading it."""
+    headers = getattr(response, "headers", None) or {}
+    try:
+        return int(headers.get("content-length") or 0) > limit
+    except (TypeError, ValueError):
+        return False
 
 
 def capture_with_retry(url, outdir, attempts=3):

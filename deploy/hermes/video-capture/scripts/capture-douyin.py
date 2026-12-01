@@ -33,11 +33,13 @@ Prints a JSON object describing what was captured.
 import asyncio, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+import capture_platforms
 from browser_network_guard import (
     install_public_network_guard, guarded_get, guarded_download, playwright_proxy, validate_capture_entry_url,
 )
 
 PROFILE = os.environ.get("DOUYIN_PROFILE", "/opt/data/cache/douyin-profile")
+DOUYIN = capture_platforms.get("douyin")
 def _browsers_path():
     """Where a *full* Chromium lives. The image ships the headless shell too,
     and the shell cannot run headed, so presence of the directory is not enough
@@ -253,6 +255,7 @@ async def _download_verified_video(ctx, candidates, referer, dest, expected_dura
 
             response = await guarded_download(
                 media_url, temporary_path, headers={"Referer": referer}, progress=downloaded,
+                max_bytes=DOUYIN.max_bytes,
             )
             if response["bytes"] < 100_000:
                 errors.append(f"{source_field}: response was smaller than 100 KB")
@@ -302,8 +305,11 @@ async def _download_verified_video(ctx, candidates, referer, dest, expected_dura
                     os.unlink(temporary_path)
                 except OSError:
                     pass
-    return {"error": "no candidate passed full-video verification" +
-                      (f" ({'; '.join(errors[-3:])})" if errors else "")}
+    failure = {"error": "no candidate passed full-video verification" +
+                        (f" ({'; '.join(errors[-3:])})" if errors else "")}
+    if any("exceeded the size limit" in error for error in errors):
+        failure["error_code"] = "size_limit_exceeded"
+    return failure
 
 
 async def download_slides(ctx, urls, referer, outdir, post_id, *, expected_count_known):
@@ -493,6 +499,8 @@ async def capture(url, outdir):
                     out["source_verification"] = "matched-aweme-detail-media-full-decode"
                 else:
                     out["error"] = verified.get("error") or "no downloadable play_addr"
+                    if verified.get("error_code"):
+                        out["error_code"] = verified["error_code"]
         else:
             # A server-rendered note may have images but no detail response.
             data = await pg.evaluate(NOTE_JS) if urlparse(pg.url).path.startswith("/note/") else {}

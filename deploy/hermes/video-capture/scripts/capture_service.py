@@ -85,14 +85,45 @@ def stamp_result(result, job):
 validate_youtube_result = validate_tiktok_result = validate_result
 
 
+SCAN_SECONDS = 1.0
+FINAL_MEDIA_SUFFIXES = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".webp", ".jpg", ".jpeg", ".png", ".heic"}
+
+
+def _scratch_usage(outdir: Path) -> tuple[int, int]:
+    """(final media bytes, temporary bytes) in a job directory. A symbolic link counts as over budget."""
+    final_total = temporary_total = 0
+    try:
+        for path in outdir.rglob("*"):
+            if path.is_symlink():
+                return 0, TEMPORARY_MEDIA_LIMIT + 1
+            if not path.is_file():
+                continue
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                continue  # a downloader may atomically replace a .part file during a scan
+            name = path.name.lower()
+            split_stream = bool(re.search(r"\.f\d+\.", name))
+            partial = name.endswith((".part", ".ytdl", ".temp"))
+            if path.suffix.lower() in FINAL_MEDIA_SUFFIXES and not split_stream and not partial:
+                final_total += size
+            else:
+                temporary_total += size
+    except FileNotFoundError:
+        pass  # the worker may remove or recreate its scratch directory during cleanup
+    return final_total, temporary_total
+
+
 def run_capture(url, outdir, progress_path, cancel_event=None):
     try:
         platform = validate_capture_url(url)
     except ValueError:
         platform = capture_platforms.detect(url, default="douyin")
-    worker = capture_platforms.get(platform).worker
-    command = [sys.executable, str(Path(__file__).with_name(worker)), url, str(outdir)]
+    rules = capture_platforms.get(platform)
+    max_bytes = rules.max_bytes
+    command = [sys.executable, str(Path(__file__).with_name(rules.worker)), url, str(outdir)]
     process = None
+    last_scan = float("-inf")
 
     def terminate_child():
         if process is None or process.poll() is not None:
@@ -126,48 +157,26 @@ def run_capture(url, outdir, progress_path, cancel_event=None):
                     }
                 if elapsed >= CAPTURE_SECONDS:
                     terminate_child()
-                    if platform == "youtube":
-                        return {
-                            "ok": False, "status": "failed", "platform": "youtube", "kind": "video",
-                            "submitted_url": url, "media_source_verified": False,
-                            "post_metadata_verified": False, "error_code": "timeout",
-                            "error": "YouTube capture exceeded the one-hour worker deadline.",
-                        }
-                    raise CaptureError("timeout", "capture process exceeded its one-hour worker deadline")
-                if platform == "youtube":
-                    temporary_total = 0
-                    final_total = 0
-                    try:
-                        for path in Path(outdir).rglob("*"):
-                            if path.is_symlink():
-                                temporary_total = TEMPORARY_MEDIA_LIMIT + 1
-                                break
-                            if path.is_file():
-                                try:
-                                    size = path.stat().st_size
-                                    name = path.name.lower()
-                                    split_stream = bool(re.search(r"\.f\d+\.", name))
-                                    partial = name.endswith((".part", ".ytdl", ".temp"))
-                                    if path.suffix.lower() in {".mp4", ".m4v", ".mov", ".mkv", ".webm"} and not split_stream and not partial:
-                                        final_total += size
-                                    else:
-                                        temporary_total += size
-                                except FileNotFoundError:
-                                    # yt-dlp may atomically replace a .part file during a scan.
-                                    continue
-                    except FileNotFoundError:
-                        # The worker may remove or recreate its scratch directory during cleanup.
-                        pass
-                    if final_total > YOUTUBE_MEDIA_LIMIT or temporary_total > TEMPORARY_MEDIA_LIMIT:
+                    return {
+                        "ok": False, "status": "failed", "platform": platform, "kind": "video",
+                        "submitted_url": url, "media_source_verified": False,
+                        "post_metadata_verified": False, "error_code": "timeout",
+                        "error": "Capture exceeded the one-hour worker deadline.",
+                    }
+                if time.monotonic() - last_scan >= SCAN_SECONDS:
+                    last_scan = time.monotonic()
+                    final_total, temporary_total = _scratch_usage(Path(outdir))
+                    if final_total > max_bytes or temporary_total > TEMPORARY_MEDIA_LIMIT:
                         terminate_child()
-                        code = "size_limit_exceeded" if final_total > YOUTUBE_MEDIA_LIMIT else "temporary_space_limit_exceeded"
+                        code = "size_limit_exceeded" if final_total > max_bytes else "temporary_space_limit_exceeded"
                         progress.write(json.dumps({"stage": code}) + "\n")
                         return {
-                            "ok": False, "status": "failed", "platform": "youtube", "kind": "video",
+                            "ok": False, "status": "failed", "platform": platform, "kind": "video",
                             "submitted_url": url, "media_source_verified": False,
                             "post_metadata_verified": False, "error_code": code,
-                            "error": ("YouTube final media exceeded the 2 GiB limit." if final_total > YOUTUBE_MEDIA_LIMIT
-                                      else "YouTube temporary split-stream or merge files exceeded the 2 GiB temporary budget."),
+                            "error": (f"Captured media exceeded the {max_bytes // 2**20} MiB limit."
+                                      if final_total > max_bytes else
+                                      "Temporary download or merge files exceeded the 2 GiB budget."),
                         }
                 time.sleep(0.05)
             if process.returncode:
@@ -319,6 +328,26 @@ class CaptureJobs:
         elif verify:
             result["sha256"] = digest
 
+    def _assets_intact(self, job):
+        """True when every asset in the job's record sits in its job directory with its recorded SHA-256.
+
+        One hash pass per asset. A changed asset fails the job, so it is never pinned or reused.
+        """
+        record = job.get("record") or capture_platforms.record_for(job)
+        if not record or not record.get("assets"):
+            return False
+        root = (self.media_root / job["id"]).resolve()
+        for asset in record["assets"]:
+            path = Path(str(asset.get("path") or "")).resolve()
+            if not asset.get("sha256") or not path.is_file() or not path.is_relative_to(root):
+                return False
+            if _sha256(path) != asset["sha256"]:
+                job.update(status="failed", error="captured media checksum changed after verification",
+                           error_code="verification_failed")
+                self.save(job)
+                return False
+        return True
+
     def pin(self, job_id, reason="active analysis or pending review", owner="legacy"):
         if not isinstance(owner, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,96}", owner):
             raise ValueError("invalid pin owner")
@@ -326,9 +355,7 @@ class CaptureJobs:
             job = self.get(job_id)
             if job.get("status") != "complete" or not (job.get("result") or {}).get("ok"):
                 raise ValueError("only a verified completed capture can be pinned")
-            self._backfill_checksum(job, verify=True)
-            job = self.get(job_id)
-            if job.get("status") != "complete" or not (job.get("result") or {}).get("sha256"):
+            if not self._assets_intact(job):
                 raise ValueError("capture checksum verification failed")
             media_dir = self.media_root / job_id
             if not media_dir.is_dir() or media_dir.is_symlink():
@@ -472,9 +499,8 @@ class CaptureJobs:
                     try:
                         source_dir = self.media_root / existing["id"]
                         validate_result(result, source_dir, existing["url"], platform)
-                        self._backfill_checksum(existing, verify=True)
-                        result = existing.get("result") or {}
-                        if result.get("ok") is True and result.get("sha256") == _sha256(Path(result["file"])):
+                        self._backfill_checksum(existing)
+                        if result.get("ok") is True and self._assets_intact(existing):
                             self.save(existing)
                             return {**existing, "request_alias": url, "reused": True}
                     except (KeyError, OSError, TypeError, ValueError):

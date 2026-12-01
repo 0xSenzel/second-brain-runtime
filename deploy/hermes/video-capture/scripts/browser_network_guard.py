@@ -130,7 +130,7 @@ async def guarded_get(request_context, url: str, headers: dict[str, str] | None 
     raise ValueError("Media URL exceeded the redirect limit")
 
 
-async def guarded_download(url, dest, *, headers=None, redirects=5, progress=None):
+async def guarded_download(url, dest, *, headers=None, redirects=5, progress=None, max_bytes=None):
     """Stream large HTTPS media without copying it through Playwright's pipe."""
     import httpx
 
@@ -158,6 +158,8 @@ async def guarded_download(url, dest, *, headers=None, redirects=5, progress=Non
                         async for chunk in response.aiter_bytes(chunk_size=1024 * 1024):
                             output.write(chunk)
                             size += len(chunk)
+                            if max_bytes is not None and size > max_bytes:
+                                raise ValueError("Media download exceeded the size limit")
                             if progress:
                                 progress(size)
                     return {"url": current, "bytes": size}
