@@ -72,15 +72,22 @@ def check_post_identity(platform: "Platform", result: dict, requested_url: str) 
 
 
 def build_record(platform: "Platform", job: dict, result: dict, *, kind: str, canonical_id: str,
-                 canonical_url: str, files: list, media_type: str, metadata: dict, provenance: dict,
+                 canonical_url: str, files: list, media_type, metadata: dict, provenance: dict,
                  integrity: dict, hashes: dict | None = None) -> dict:
-    """The capture record every consumer reads. ``hashes`` maps a file path to its SHA-256."""
+    """The capture record every consumer reads.
+
+    ``media_type`` is one type for every file, or a list with one type per file (a mixed
+    carousel). ``hashes`` maps a file path to its SHA-256.
+    """
     if kind not in KINDS:
         raise ValueError(f"unsupported capture kind: {kind}")
     hashes = hashes or {}
+    types = list(media_type) if isinstance(media_type, (list, tuple)) else [media_type] * len(files)
+    if len(types) != len(files) or any(kind_ not in {"video", "image"} for kind_ in types):
+        raise ValueError("every asset needs a media type of video or image")
     assets = []
     for index, path in enumerate(files):
-        entry = {"index": index, "path": str(path), "media_type": media_type, "sha256": hashes.get(str(path))}
+        entry = {"index": index, "path": str(path), "media_type": types[index], "sha256": hashes.get(str(path))}
         try:
             entry["bytes"] = Path(path).stat().st_size
         except OSError:

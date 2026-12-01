@@ -16,7 +16,7 @@ from capture_base import (  # noqa: F401  re-exported for existing callers
     MAX_MEDIA_BYTES, RECORD_SCHEMA, CaptureError, Platform, VerificationFailed, host_under, hostname,
 )
 
-_MODULES = ("platform_youtube", "platform_tiktok", "platform_douyin")
+_MODULES = ("platform_youtube", "platform_tiktok", "platform_douyin", "platform_instagram")
 PLATFORMS: dict[str, Platform] = {}
 for _name in _MODULES:
     _platform = importlib.import_module(_name).PLATFORM

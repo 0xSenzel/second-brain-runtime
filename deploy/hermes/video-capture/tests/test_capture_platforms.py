@@ -65,7 +65,9 @@ class RegistryTests(unittest.TestCase):
     def test_workers_and_media_hosts(self):
         self.assertEqual({n: p.worker for n, p in platforms.PLATFORMS.items()},
                          {"youtube": "capture_youtube.py", "douyin": "capture-douyin.py",
-                          "tiktok": "capture-post.py"})
+                          "tiktok": "capture-post.py", "instagram": "capture-instagram.py"})
+        for platform in platforms.PLATFORMS.values():
+            self.assertTrue((SCRIPTS / platform.worker).is_file(), platform.worker)
         tiktok = platforms.get("tiktok")
         self.assertTrue(tiktok.is_media_host("v16-webapp-prime.tiktokcdn.com"))
         self.assertFalse(tiktok.is_media_host("tiktokcdn.com.evil.example"))

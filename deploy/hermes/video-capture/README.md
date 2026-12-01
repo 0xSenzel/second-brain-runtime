@@ -1,6 +1,6 @@
 # Verified video capture
 
-This repository owns the Douyin, TikTok, and YouTube collectors, their private capture service,
+This repository owns the Douyin, Instagram, TikTok, and YouTube collectors, their private capture service,
 the Hermes clients, and the media-processing scripts. The Hermes-side scripts are baked into the
 Hermes image at `/opt/video-capture/scripts/`; the capture service has its own image. See
 `../runtime-patch/README.md` for the Hermes image build.
@@ -39,7 +39,7 @@ and out:
 Browser and media checks still run inside the collectors. Behind the proxy they skip local
 DNS, because the proxy enforces the public-address rule. YouTube requests also pass through
 a short-lived local CONNECT gate that allows only YouTube hosts, and that gate forwards
-through the egress proxy. Users submit HTTPS Douyin, TikTok, or YouTube URLs.
+through the egress proxy. Users submit HTTPS Douyin, Instagram, TikTok, or YouTube URLs.
 
 The YouTube worker uses pinned yt-dlp `2026.08.19`, yt-dlp-ejs `0.8.0`, and Deno `2.9.8`.
 It accepts one public, completed video or Short at up to 1080p and 2 GiB. It uses no account
@@ -61,7 +61,7 @@ so every saved `capture_job_id` is a service job ID. Hermes submits and waits th
 
 ## Capture and reconnect
 
-From the host, start a capture through Hermes (Douyin, TikTok, or YouTube):
+From the host, start a capture through Hermes (Douyin, Instagram, TikTok, or YouTube):
 
 ```sh
 docker exec --user hermes hermes /opt/video-capture/scripts/capture.py \
@@ -147,6 +147,43 @@ the exact proposal its required user approval before any real save. Use
 `process_video.py close-review JOB_DIR --outcome dismissed` when you close a review without
 saving. This releases only that job's capture pin. A saved review releases its pin only
 after its recorded save, file, summary, link, and search checks pass.
+
+### Platforms, capture records, and the collector contract
+
+`capture_platforms.py` is the registry. Each platform is one module, `platform_NAME.py`, with
+its URL rules, post-ID rule, media hosts, byte limit, verifier, and `normalize` function. The
+service, Telegram intake (`inbox.py`), retention (`retention.py`), and Hermes read everything
+else from the registry.
+
+| Platform | Collector | Browser | Kinds |
+| --- | --- | --- | --- |
+| YouTube | `capture_youtube.py` | None (yt-dlp) | video |
+| TikTok | `capture-post.py` | Headless | video, carousel |
+| Douyin | `capture-douyin.py` | Headed, persistent profile | video, carousel |
+| Instagram | `capture-instagram.py` | Headless, no login | video, carousel |
+
+For each job, the service writes `request.json` (schema, job ID, URL, platform, output
+directory, deadline, byte limit) and starts the collector with `--request PATH`. A collector
+prints one JSON result with `ok`, `status`, `error_code`, `error`, `platform`, `submitted_url`,
+and its own evidence fields; progress goes to standard error as JSON lines. You can still run
+a collector by hand with `URL [OUTDIR]`.
+
+The service verifies the result once with the job's platform, hashes every asset, and stores
+a capture record in `job.json`: `kind` (`video` or `carousel`), canonical ID and URL, metadata,
+assets with their media type and SHA-256, provenance, and integrity. Hermes reads only this
+record: it checks job ownership and asset hashes, analyzes videos, and reports a carousel as
+`unsupported`.
+
+To add a platform:
+
+1. Write `scripts/platform_NAME.py` with one `PLATFORM`, and add the module to `_MODULES` in
+   `capture_platforms.py`.
+2. Write the collector named by `PLATFORM.worker`. Read input with
+   `capture_base.collector_request` and wrap the result with `capture_base.envelope`.
+3. Add tests for URL rules, page-data matching, verification, and the record.
+
+Instagram needs no login: the collector opens the public share link the way a visitor's
+browser does. A post that shows a login wall fails with `blocked_access`.
 
 ### Error codes, queue, and health
 
