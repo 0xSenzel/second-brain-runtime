@@ -77,11 +77,10 @@ class RunLoopTests(unittest.TestCase):
     def workflow(self, items):
         return SimpleNamespace(root=self.work, items=lambda: items)
 
-    def run_once(self, workflow, verify=lambda home: None):
+    def run_once(self, workflow, prune=lambda *a, **k: {}):
         with patch.object(runner, "load_workflow", lambda home: (SimpleNamespace(), workflow)), \
-             patch.object(runner, "verify_workflow", verify), \
              patch.object(runner, "capture_ready", lambda: False), \
-             patch.object(runner, "prune_owned", lambda *a, **k: {}):
+             patch.object(runner, "prune_owned", prune):
             runner.run(self.home, self.home / "vault", once=True, dry_run=True)
         return self.home / "durable-video"
 
@@ -94,9 +93,9 @@ class RunLoopTests(unittest.TestCase):
         self.assertFalse((state / "worker-error.json").exists())
 
     def test_worker_error_records_a_sanitized_message(self):
-        def boom(home):
+        def boom(*args, **kwargs):
             raise RuntimeError("fetch https://cdn.example.com/x?sig=SECRET failed")
-        state = self.run_once(self.workflow([]), verify=boom)
+        state = self.run_once(self.workflow([]), prune=boom)
         error = json.loads((state / "worker-error.json").read_text())
         self.assertEqual(error["error_type"], "RuntimeError")
         self.assertIn("fetch https://cdn.example.com/x failed", error["error"])

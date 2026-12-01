@@ -245,8 +245,8 @@ class CaptureTests(unittest.TestCase):
         good = types.SimpleNamespace(ok=True, body=AsyncMock(return_value=b"x" * 10001))
         bad = types.SimpleNamespace(ok=False)
         result, _ = self.run_tiktok([{"id": "222", "imagePost": {"images": [
-            {"imageURL": {"urlList": ["https://cdn/1"]}},
-            {"imageURL": {"urlList": ["https://cdn/2"]}},
+            {"imageURL": {"urlList": ["https://p16-sign.tiktokcdn.com/1"]}},
+            {"imageURL": {"urlList": ["https://p16-sign.tiktokcdn.com/2"]}},
         ]}}], [good, bad])
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], "partial")
@@ -255,9 +255,9 @@ class CaptureTests(unittest.TestCase):
     def test_tiktok_carousel_continues_after_a_slide_timeout(self):
         good = types.SimpleNamespace(ok=True, body=AsyncMock(return_value=b"x" * 10001))
         result, request = self.run_tiktok([{"id": "222", "imagePost": {"images": [
-            {"imageURL": {"urlList": ["https://cdn/1"]}},
-            {"imageURL": {"urlList": ["https://cdn/2"]}},
-            {"imageURL": {"urlList": ["https://cdn/3"]}},
+            {"imageURL": {"urlList": ["https://p16-sign.tiktokcdn.com/1"]}},
+            {"imageURL": {"urlList": ["https://p16-sign.tiktokcdn.com/2"]}},
+            {"imageURL": {"urlList": ["https://p16-sign.tiktokcdn.com/3"]}},
         ]}}], [good, TimeoutError("timed out"), good])
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["downloaded_count"], 2)
@@ -316,7 +316,7 @@ class CaptureTests(unittest.TestCase):
             types.SimpleNamespace(status=200, headers={}),
         ]
         request = types.SimpleNamespace(get=AsyncMock(side_effect=responses))
-        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=True)):
+        with patch.object(capture, "check_public_web_url", AsyncMock(return_value=True)):
             resolved = asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
         self.assertEqual(resolved, final)
         self.assertEqual([call.args[0] for call in request.get.await_args_list],
@@ -327,7 +327,7 @@ class CaptureTests(unittest.TestCase):
         request = types.SimpleNamespace(get=AsyncMock(side_effect=[
             types.SimpleNamespace(status=302, headers={"location": "https://example.com/feed"}),
         ]))
-        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=True)):
+        with patch.object(capture, "check_public_web_url", AsyncMock(return_value=True)):
             with self.assertRaises(ValueError):
                 asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
         self.assertEqual(request.get.await_count, 1)
@@ -335,7 +335,7 @@ class CaptureTests(unittest.TestCase):
     def test_tiktok_short_link_to_non_public_destination_is_not_requested(self):
         capture = load(ROOT / "scripts/capture-post.py")
         request = types.SimpleNamespace(get=AsyncMock())
-        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=False)):
+        with patch.object(capture, "check_public_web_url", AsyncMock(return_value=False)):
             with self.assertRaises(ValueError):
                 asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
         request.get.assert_not_awaited()

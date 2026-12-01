@@ -113,6 +113,7 @@ class RuntimeTests(unittest.TestCase):
             try:
                 with patch.dict(os.environ, {'VIDEO_CAPTURE_URL': f'http://127.0.0.1:{service.server_port}'}), \
                      patch.object(extractor, 'BASE', scripts), \
+                     patch.object(extractor, 'MEDIA_CACHE', root / 'cache' / 'videos'), \
                      patch.object(extractor, '_load_hermes_tools', providers):
                     workflow = Workflow(root / 'work')
                     item = workflow.submit([url], request_id='fixture-message')[0]
