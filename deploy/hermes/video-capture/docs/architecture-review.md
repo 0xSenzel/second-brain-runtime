@@ -14,15 +14,17 @@ public Instagram share links open anonymously.
 | 1. Hotfix | Released as `20261201.3`. | C1, C3, C4; C2 for Douyin |
 | 2. Release gate | Released with `20261201.4`. | O1 |
 | Network isolation | Released as `20261201.4`. | S1, S3; TikTok first-lookup DNS failures |
-| 3. Capture record | Committed, not released. | Per-platform modules; record in `job.json` |
-| 4. Hermes consumers | Committed, not released. | C2 for TikTok; carousels report `unsupported` |
-| 5. Intake and retention | Committed, not released. | Registry hosts and identity keys |
-| 6. Limits and assets | Committed, not released. | S4; C5 pin and reuse; O3 one hash pass per asset |
-| 7. Collector contract | Committed, not released. | `request.json` and shared result fields |
-| Instagram | Committed, not released, not tested live. | New platform, no login |
+| 3. Capture record | Released as `20261201.5`. | Per-platform modules; record in `job.json` |
+| 4. Hermes consumers | Released as `20261201.5`. | C2 for TikTok; carousels report `unsupported` |
+| 5. Intake and retention | Released as `20261201.5`. | Registry hosts and identity keys |
+| 6. Limits and assets | Released as `20261201.5`. | S4; C5 pin and reuse; O3 one hash pass per asset |
+| 7. Collector contract | Released as `20261201.5`. | `request.json` and shared result fields |
+| Instagram | Released as `20261201.5` without a live test, by decision. | New platform, no login |
 
 Steps 3–7 passed real YouTube, TikTok, and Douyin captures end to end on a throwaway copy of
-the deployment, through the gateway, with Hermes reading the capture record.
+the deployment, then real TikTok and Douyin captures in production after the release. Instagram
+shipped without a live capture: its page-data fixtures are synthetic, so the first real
+Instagram link is its first live test.
 
 Open gaps: S2 (Chromium sandbox), O2 (worker loop blocks), O3 (hashing still holds the service
 lock), O4 (health counters reset), O5 (Hermes-side scripts still tested in the capture image),
