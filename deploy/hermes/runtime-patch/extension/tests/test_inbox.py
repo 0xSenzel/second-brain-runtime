@@ -137,6 +137,9 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(video_urls("https://v.douyin.com/a/， https://evil.example/a https://youtu.be/abc"),
                          ["https://v.douyin.com/a/", "https://youtu.be/abc"])
         self.assertEqual(video_urls("https://user:pass@v.douyin.com/a http://v.douyin.com/a"), [])
+        # Hosts come from the capture registry, so every registered platform's subdomains count.
+        self.assertEqual(video_urls("https://m.tiktok.com/v/1.html https://tiktok.com.evil.example/a"),
+                         ["https://m.tiktok.com/v/1.html"])
 
     def test_analysis_intent_preserves_capture_only_and_negative_requests(self):
         url = self.envelope["urls"][0]

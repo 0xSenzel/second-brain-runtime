@@ -16,13 +16,14 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-from retention import url_keys
+from retention import capture_registry, scripts_dir, url_keys
 
-HOSTS = frozenset({"v.douyin.com", "www.douyin.com", "douyin.com", "youtu.be",
-                   "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
-                   "tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"})
+# Used only when the capture scripts cannot be imported; the registry decides otherwise.
+FALLBACK_HOSTS = frozenset({"v.douyin.com", "www.douyin.com", "douyin.com", "youtu.be",
+                            "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+                            "tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"})
 # Baked into the image; the data volume holds workflow state only.
-SCRIPTS_DIR = Path(os.environ.get("VIDEO_CAPTURE_SCRIPTS") or "/opt/video-capture/scripts")
+SCRIPTS_DIR = scripts_dir()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, profile TEXT NOT NULL, bot_id TEXT NOT NULL,
@@ -69,7 +70,9 @@ def video_urls(text: str, entity_urls=()) -> list[str]:
         url = raw.rstrip(".,!?;:)]}，。！？；：")
         try:
             parsed = urlsplit(url)
-            valid = (parsed.scheme == "https" and parsed.hostname in HOSTS
+            registry = capture_registry()
+            capturable = registry.recognizes(url) if registry is not None else parsed.hostname in FALLBACK_HOSTS
+            valid = (parsed.scheme == "https" and capturable
                      and parsed.username is None and parsed.password is None
                      and parsed.port in (None, 443))
         except ValueError:

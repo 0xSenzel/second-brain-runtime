@@ -67,6 +67,7 @@ run "runtime-patch extension in $HERMES_IMAGE" \
     docker run --rm --network none \
     --mount "$(ro "$patch_dir/extension" /opt/durable-video)" \
     --mount "$(ro "$patch_dir/plugin" /opt/hermes/plugins/durable-video)" \
+    --mount "$(ro "$capture_dir/scripts" /opt/video-capture/scripts)" \
     --workdir /opt/durable-video \
     --entrypoint "$HERMES_PYTHON" "$HERMES_IMAGE" \
     -B -m unittest discover -s tests -p 'test_*.py'

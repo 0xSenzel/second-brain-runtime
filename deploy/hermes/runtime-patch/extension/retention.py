@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import re
 import stat
+import sys
 import tempfile
 import time
 
@@ -63,8 +64,35 @@ def _note(vault, relative):
     return match[1], text[match.end():].strip("\n")
 
 
+def scripts_dir() -> Path:
+    """The baked video scripts: VIDEO_CAPTURE_SCRIPTS, the image path, or this repository's copy."""
+    configured = os.environ.get("VIDEO_CAPTURE_SCRIPTS")
+    if configured:
+        return Path(configured)
+    baked = Path("/opt/video-capture/scripts")
+    if baked.is_dir():
+        return baked
+    return Path(__file__).resolve().parents[2] / "video-capture" / "scripts"
+
+
+def capture_registry():
+    """The capture platform registry, or None when the scripts are unavailable."""
+    directory = str(scripts_dir())
+    if directory not in sys.path:
+        sys.path.insert(0, directory)
+    try:
+        import capture_platforms
+    except ImportError:
+        return None
+    return capture_platforms
+
+
 def url_keys(url):
-    """Identity keys of a video URL: the URL itself and any numeric post or YouTube id in it."""
+    """Identity keys of a video URL: the URL, the registry's post ID, and any numeric or YouTube ID.
+
+    The registry knows each platform's ID format, including ones that are not numeric.
+    The numeric and YouTube patterns stay for notes saved before the registry existed.
+    """
     if not isinstance(url, str) or not url.strip():
         return set()
     url = url.strip()
@@ -73,6 +101,9 @@ def url_keys(url):
     match = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", url)
     if match:
         keys.add(match[1])
+    registry = capture_registry()
+    if registry is not None:
+        keys.update(registry.identity_keys(url))
     return keys
 
 
