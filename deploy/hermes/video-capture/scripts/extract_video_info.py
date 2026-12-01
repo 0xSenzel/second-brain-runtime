@@ -29,10 +29,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-BASE = Path(__file__).resolve().parent
+from runtime_paths import ASR_PYTHON, DATA_ROOT, HF_CACHE, MEDIA_CACHE, SCRIPTS_DIR as BASE
 LOCAL_ASR_PYTHON = Path(os.environ.get(
     "SHORT_VIDEO_ASR_PYTHON",
-    str(BASE.parent / "venvs" / "short-video-asr" / "bin" / "python"),
+    str(ASR_PYTHON),
 ))
 LOCAL_ASR_SCRIPT = BASE / "transcribe_video_local.py"
 VIDEO_EXTENSIONS = frozenset({".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpeg", ".mpg"})
@@ -55,7 +55,7 @@ def _hermes_source_root() -> Path | None:
     # In the official container, `/opt/hermes` is the active installation and
     # owns the same interpreter as this script. The data-volume checkout can be
     # stale and may not include the official dependency set.
-    for candidate in (Path("/opt/hermes"), BASE.parent / "hermes-agent", Path("/opt/data/hermes-agent")):
+    for candidate in (Path("/opt/hermes"), DATA_ROOT / "hermes-agent"):
         candidate = candidate.resolve()
         if is_valid(candidate):
             return candidate
@@ -260,7 +260,7 @@ def _capture_social_url(url: str, *, capture_job_id: str | None = None) -> dict[
     script = BASE / "capture-douyin.py"
     if not script.is_file():
         raise RuntimeError(f"capture script not found: {script}")
-    outdir = (BASE.parent / "cache" / "videos").resolve()
+    outdir = MEDIA_CACHE.resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     try:
         proc = subprocess.run(
@@ -359,7 +359,7 @@ def _capture_youtube_url(url: str, *, capture_job_id: str | None = None) -> dict
     script = BASE / "capture-youtube.py"
     if not script.is_file():
         raise RuntimeError(f"YouTube capture client not found: {script}")
-    outdir = (BASE.parent / "cache" / "videos").resolve()
+    outdir = MEDIA_CACHE.resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     try:
         proc = subprocess.run(
@@ -986,7 +986,7 @@ def make_contact_sheet(frames: list[Path], output: Path, *, tile_w: int = 640,
 
 
 def scratch_directory() -> Path:
-    directory = BASE.parent / "cache" / "videos"
+    directory = MEDIA_CACHE
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -1767,7 +1767,7 @@ def _transcribe_local(audio_path: Path, duration_seconds: float, config: dict[st
         language = ""
     model = str(local.get("model") or "base")
     env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL"}}
-    env["HF_HOME"] = str(BASE.parent / "cache" / "huggingface")
+    env["HF_HOME"] = str(HF_CACHE)
     timeout = max(300, min(3600, int(duration_seconds * 5 + 120)))
     try:
         proc = subprocess.run(

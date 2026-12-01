@@ -1,0 +1,11 @@
+# Context is deploy/hermes. Send only what runtime-patch/Dockerfile copies.
+*
+!runtime-patch/manifest.json
+!runtime-patch/apply_runtime.py
+!runtime-patch/selfcheck.py
+!runtime-patch/test_apply_runtime.py
+!runtime-patch/patched/
+!runtime-patch/extension/
+!runtime-patch/plugin/
+!video-capture/scripts/
+**/__pycache__

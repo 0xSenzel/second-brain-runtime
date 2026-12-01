@@ -6,10 +6,10 @@ happens to hold this skill. Verify each executable before invoking it.
 | Component | Hermes Linux deployment | Local macOS source |
 | --- | --- | --- |
 | Python interpreter | `/opt/hermes/.venv/bin/python` | Configured Python with Playwright installed |
-| Capture scripts | `/opt/data/scripts/` | `~/.hermes/scripts/` |
+| Capture scripts | `/opt/video-capture/scripts/` (baked into the image, read-only) | `deploy/hermes/video-capture/scripts/` |
 | Video cache | `/opt/data/cache/videos/` | Pass a writable output directory explicitly |
 | Retained jobs | `/opt/data/video-jobs/` | Pass `--work-root` explicitly |
-| Integrated extractor | `/opt/data/scripts/extract_video_info.py` | Verify the installed path; set `HERMES_VIDEO_EXTRACTOR` for the long worker |
+| Integrated extractor | `/opt/video-capture/scripts/extract_video_info.py` | Verify the path; set `HERMES_VIDEO_EXTRACTOR` for the long worker |
 | Local speech runtime | `/opt/data/venvs/short-video-asr` | Use the configured local transcription provider |
 
 The local source checkout alone does not establish that the Linux scripts are deployed.

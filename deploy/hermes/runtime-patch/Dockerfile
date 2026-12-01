@@ -4,10 +4,24 @@ FROM nousresearch/hermes-agent:v0.22.5@sha256:9c5561579f3ffdf333401797094ac3a743
 # The base must use root during the build. This assertion prevents a silent
 # ownership change if the pinned base is replaced during a later update.
 RUN /opt/hermes/.venv/bin/python -c 'import os; assert os.geteuid() == 0, "runtime patch build requires the official root user"'
-COPY manifest.json apply_runtime.py selfcheck.py test_apply_runtime.py /opt/hermes-runtime/
-COPY patched/ /opt/hermes-runtime/patched/
-COPY extension/ /opt/durable-video/
-COPY plugin/ /opt/hermes/plugins/durable-video/
+# Build context is deploy/hermes (see ../compose.yaml), so one image carries the
+# runtime patch and the video-capture scripts. Select this file with
+# `-f runtime-patch/Dockerfile`; Dockerfile.dockerignore limits what is sent.
+COPY runtime-patch/manifest.json runtime-patch/apply_runtime.py runtime-patch/selfcheck.py runtime-patch/test_apply_runtime.py /opt/hermes-runtime/
+COPY runtime-patch/patched/ /opt/hermes-runtime/patched/
+COPY runtime-patch/extension/ /opt/durable-video/
+COPY runtime-patch/plugin/ /opt/hermes/plugins/durable-video/
 RUN --network=none /opt/hermes/.venv/bin/python /opt/hermes-runtime/apply_runtime.py \
     && /opt/hermes/.venv/bin/python -m unittest discover -s /opt/hermes-runtime -p test_apply_runtime.py \
     && /opt/hermes/.venv/bin/python /opt/hermes-runtime/selfcheck.py
+
+# Hermes-side video scripts: code, immutable, root-owned. The data volume at
+# /opt/data holds only data. The capture service has its own copy of scripts/
+# in the capture image; its capture-douyin.py is the service worker, so the
+# Hermes client of the same name is a copy of capture_remote.py.
+COPY video-capture/scripts/ /opt/video-capture/scripts/
+RUN --network=none cd /opt/video-capture/scripts \
+    && cp capture_remote.py capture-douyin.py \
+    && chmod 0755 capture-douyin.py capture-youtube.py \
+    && /opt/hermes/.venv/bin/python -m compileall -q . \
+    && /opt/hermes/.venv/bin/python -c 'import runtime_paths, social_video_workflow, extract_video_info, process_video, capture_remote'

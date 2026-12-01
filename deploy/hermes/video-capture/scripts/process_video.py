@@ -31,7 +31,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-DEFAULT_WORK_ROOT = Path("/opt/data/video-jobs")
+from runtime_paths import JOBS_ROOT as DEFAULT_WORK_ROOT
 DEFAULT_CHUNK_SECONDS = 180
 DEFAULT_FRAME_INTERVAL = 120
 VIDEO_EXTENSIONS = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpeg", ".mpg"}

@@ -1,8 +1,9 @@
 # Verified video capture
 
 This repository owns the Douyin, TikTok, and YouTube collectors, their private capture service,
-the Hermes clients, and the media-processing scripts. The main Hermes service uses the
-official Hermes image. Capture updates do not rebuild Hermes or change its Python environment.
+the Hermes clients, and the media-processing scripts. The Hermes-side scripts are baked into the
+Hermes image at `/opt/video-capture/scripts/`; the capture service has its own image. See
+`../runtime-patch/README.md` for the Hermes image build.
 
 ## Runtime boundaries
 
@@ -42,7 +43,7 @@ TikTok browser runner, so every saved `capture_job_id` is a service job ID.
 From the host, start a Douyin capture through Hermes:
 
 ```sh
-docker exec --user hermes hermes /opt/data/scripts/capture-douyin.py \
+docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py \
   'https://v.douyin.com/xPT6-IlysBI/'
 ```
 
@@ -50,13 +51,13 @@ The client prints a job ID before waiting. After a client timeout or disconnecti
 inspect the saved job:
 
 ```sh
-docker exec --user hermes hermes /opt/data/scripts/capture-douyin.py --status JOB_ID
+docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py --status JOB_ID
 ```
 
 To wait for that job's result, run:
 
 ```sh
-docker exec --user hermes hermes /opt/data/scripts/capture-douyin.py --wait JOB_ID
+docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py --wait JOB_ID
 ```
 
 Replace `JOB_ID` with the reported capture job ID. The service runs one capture at a time
@@ -80,7 +81,7 @@ capture service's verified SHA-256.
 To capture a YouTube video or Short, run:
 
 ```sh
-docker exec --user hermes hermes /opt/data/scripts/capture-youtube.py \
+docker exec --user hermes hermes /opt/video-capture/scripts/capture-youtube.py \
   'https://youtu.be/0M7EXtYko04'
 ```
 
@@ -88,7 +89,7 @@ To pass verified YouTube media into the transcription and frame-analysis pipelin
 
 ```sh
 docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
-  /opt/data/scripts/extract_video_info.py 'https://youtu.be/0M7EXtYko04'
+  /opt/video-capture/scripts/extract_video_info.py 'https://youtu.be/0M7EXtYko04'
 ```
 
 The integrated extractor reports capture, transcription, and visual-analysis results
@@ -101,7 +102,7 @@ Check the installed analysis runtime without processing media:
 
 ```sh
 docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
-  /opt/data/scripts/extract_video_info.py --preflight
+  /opt/video-capture/scripts/extract_video_info.py --preflight
 ```
 
 For a video longer than 10 minutes or a captured file of at least 30 MiB, capture it first
@@ -109,7 +110,7 @@ with `capture-youtube.py`. Prepare a retained analysis job by capture job ID:
 
 ```sh
 docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
-  /opt/data/scripts/process_video.py prepare --capture-job-id JOB_ID --visual-mode speech
+  /opt/video-capture/scripts/process_video.py prepare --capture-job-id JOB_ID --visual-mode speech
 ```
 
 Replace `JOB_ID` with the completed capture's service job ID. Use `--start-s` and
@@ -128,20 +129,27 @@ after its recorded save, file, summary, link, and search checks pass.
 
 ## Update capture
 
-For this deployment, run:
+Run the ordered release from `deploy/hermes`:
 
 ```sh
-/Users/senzel/.hermes/deployment/update-video-capture.sh
+deploy/hermes/release.sh
 ```
 
-The updater refuses while a capture is active, queued, or its queue worker is running. It builds the capture image and runs
-its tests without external network access. If runtime files and settings match the
-running image, it keeps that container and image. If client files also match, it skips
-installation and creates no client backup. Build metadata alone does not cause a restart.
+It builds the capture and Hermes images, refuses while a capture is active, queued, or its queue
+worker is running, tags rollback images, then recreates capture first and Hermes after it.
+`compose.yaml` and `docker/compose.yaml` are in this repository; the env file stays outside it.
+Scripts in `scripts/` ship in both images, so a script change rebuilds both. Hermes no longer
+has installed client files, install backups, or an installer: the data volume holds no code.
 
-For a changed runtime, the updater retains one image under `hermes-video-capture:rollback`
-and recreates only capture. For changed client files, it backs up and installs the eleven
-managed client and skill files. Hermes keeps running. Unrelated scripts and user data remain unchanged.
+To build and test only the capture image offline:
+
+```sh
+docker build --provenance=false -f docker/Dockerfile -t hermes-video-capture:TEST .
+docker run --rm --network none --mount type=bind,source="$PWD/tests",target=/app/tests,readonly \
+  --mount type=bind,source="$PWD/skills",target=/app/skills,readonly \
+  --mount type=bind,source="$PWD/docker",target=/app/docker,readonly \
+  --entrypoint python hermes-video-capture:TEST -m unittest discover -s /app/tests
+```
 
 When you change yt-dlp, EJS, or Deno pins, build and accept the candidate before updating:
 
@@ -149,7 +157,7 @@ When you change yt-dlp, EJS, or Deno pins, build and accept the candidate before
 python3 docker/candidate_runtime.py --image hermes-video-capture:CANDIDATE \
   --build --network deployment_capture --report /private/tmp/capture-candidate.json
 VIDEO_CAPTURE_CANDIDATE_ACCEPTANCE=/private/tmp/capture-candidate.json \
-  /Users/senzel/.hermes/deployment/update-video-capture.sh
+  deploy/hermes/release.sh
 ```
 
 The candidate workflow runs the offline suite, captures the pinned public reference video
@@ -167,9 +175,8 @@ uv pip compile docker/requirements.in --generate-hashes --python-version 3.12 \
   --python-platform aarch64-unknown-linux-gnu --output-file docker/requirements.txt --no-header
 ```
 
-Change the capture release tag in `docker/compose.yaml`, then run the updater. Keep the
-browser image and Python Playwright version paired. For a patch that only changes capture
-scripts, keep the runtime pins and run the updater.
+Change the capture release tag in `docker/compose.yaml` (or export `CAPTURE_IMAGE`), then run
+`release.sh`. Keep the browser image and Python Playwright version paired.
 
 After a runtime change, verify the reference post through the official Hermes image:
 
@@ -189,29 +196,24 @@ Use the official Hermes image selected in the main deployment when that release 
 
 ## Update Hermes
 
-Follow the [deployment update procedure](../deployment/README.md#routine-container-updates).
-Pull and recreate only the `hermes` service. The capture image and its browser pins do
-not change during a Hermes update. An in-container Hermes update is not this deployment's
-backend update path.
+Rebuild the Hermes image from `deploy/hermes` (see `../runtime-patch/README.md`) and run
+`release.sh`. The capture image and its browser pins do not change during a Hermes update.
+An in-container Hermes update is not this deployment's backend update path.
 
-## Roll back capture
+## Roll back
 
-The updater prints its records directory under `deployment/backups/`. It retains one
-rollback image, `hermes-video-capture:rollback`, when the runtime changes. Tag that image
-with the release tag in `docker/compose.yaml`, then recreate only `video-capture`. Keep
-the service idle during rollback. An unchanged update needs no image rollback.
-
-The client's installation record names its backup inside Hermes. That backup includes
-the exact installer used for deployment. To restore the prior managed files, run:
+`release.sh` retains `hermes-video-capture:rollback` and `hermes-local:rollback` when an image
+changes, and lists them in `release-*/rollback-images.txt` under `~/.hermes/deployment/backups/`.
+Tag the rollback image with the release tag in the compose file, then recreate only that service:
 
 ```sh
-docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
-  BACKUP_DIR/install_client.py --rollback BACKUP_DIR
+docker tag hermes-video-capture:rollback hermes-video-capture:RELEASE_TAG
+docker compose --env-file ~/.hermes/.env -f deploy/hermes/compose.yaml up -d --no-deps video-capture
 ```
 
-Replace `BACKUP_DIR` with the recorded in-container backup directory. Rollback refuses
-if a managed file changed after deployment. Preserve that change before resolving the
-conflict. Keep both capture volumes; rollback does not require deleting profiles or media.
+Keep the capture service idle during rollback. The same pattern restores Hermes with
+`hermes-local:rollback`, `hermes` and `video-worker`; the Hermes image carries its scripts.
+Keep both capture volumes; rollback does not delete profiles or media.
 
 The initial migration backup is at
 `/Users/senzel/.hermes/deployment/backups/20261026-capture-service/`. It contains the

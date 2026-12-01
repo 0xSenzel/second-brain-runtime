@@ -17,8 +17,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-BASE = Path(__file__).resolve().parent
-DEFAULT_ROOT = BASE.parent / 'social-video-work'
+from runtime_paths import WORK_ROOT as DEFAULT_ROOT
 TERMINAL = {'completed', 'partial', 'blocked', 'failed'}
 
 

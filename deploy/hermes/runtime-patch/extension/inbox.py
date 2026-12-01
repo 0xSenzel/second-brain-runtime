@@ -5,7 +5,7 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
-import importlib.util
+import importlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +21,8 @@ from retention import url_keys
 HOSTS = frozenset({"v.douyin.com", "www.douyin.com", "douyin.com", "youtu.be",
                    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
                    "tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"})
-WORKFLOW_SHA256 = "3d5a982512642fbb252604a06b881bdc8bd12eb552484bf5ec252135897a6337"
+# Baked into the image; the data volume holds workflow state only.
+SCRIPTS_DIR = Path(os.environ.get("VIDEO_CAPTURE_SCRIPTS") or "/opt/video-capture/scripts")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, profile TEXT NOT NULL, bot_id TEXT NOT NULL,
@@ -392,20 +393,10 @@ def owned_file(directory: Path, path: Path) -> dict | None:
 
 
 def load_workflow(home: Path):
-    scripts = Path(home) / "scripts"
-    verify_workflow(home)
-    if str(scripts) not in sys.path:
-        sys.path.insert(0, str(scripts))
-    specification = importlib.util.spec_from_file_location("durable_video_existing_workflow", scripts / "social_video_workflow.py")
-    module = importlib.util.module_from_spec(specification)
-    specification.loader.exec_module(module)
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    module = importlib.import_module("social_video_workflow")
     return module, module.Workflow(Path(home) / "social-video-work")
-
-
-def verify_workflow(home: Path):
-    path = Path(home) / "scripts" / "social_video_workflow.py"
-    if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != WORKFLOW_SHA256:
-        raise RuntimeError("video workflow changed; verify worker and cleanup locking before updating the runtime")
 
 
 def main():

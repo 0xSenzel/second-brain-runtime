@@ -60,9 +60,9 @@ For a video longer than 10 minutes, a file of at least 30 MiB, or an extraction 
 prepare a retained job from the captured file:
 
 ```bash
-python SCRIPT_DIR/process_video.py prepare VIDEO_FILE --visual-mode speech
-python SCRIPT_DIR/process_video.py start JOB_DIR
-python SCRIPT_DIR/process_video.py status JOB_DIR
+python /opt/video-capture/scripts/process_video.py prepare VIDEO_FILE --visual-mode speech
+python /opt/video-capture/scripts/process_video.py start JOB_DIR
+python /opt/video-capture/scripts/process_video.py status JOB_DIR
 ```
 
 Replace `SCRIPT_DIR`, `VIDEO_FILE`, and `JOB_DIR` with verified absolute paths. Use the
@@ -81,7 +81,7 @@ Choose the visual mode from the content:
 For short videos, supplement the integrated extractor's periodic frames with:
 
 ```bash
-python SCRIPT_DIR/sample_video_frames.py VIDEO_FILE --output-dir FRAME_DIR --visual-mode demo
+python /opt/video-capture/scripts/sample_video_frames.py VIDEO_FILE --output-dir FRAME_DIR --visual-mode demo
 ```
 
 For an existing long-video job that needs denser inspection, use its retained source

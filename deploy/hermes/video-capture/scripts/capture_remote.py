@@ -13,6 +13,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from runtime_paths import MEDIA_CACHE
+
 
 class CaptureTrackingInterrupted(TimeoutError):
     """The service job may still be running; reconnect with its saved ID."""
@@ -119,7 +121,7 @@ def check_output(result, outdir):
 def main(argv=None, *, expected_platform=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", nargs="?")
-    parser.add_argument("outdir", nargs="?", default="/opt/data/cache/videos")
+    parser.add_argument("outdir", nargs="?", default=str(MEDIA_CACHE))
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--status", metavar="JOB_ID")
     group.add_argument("--wait", metavar="JOB_ID")

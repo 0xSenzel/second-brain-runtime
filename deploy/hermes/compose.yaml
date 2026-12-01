@@ -1,0 +1,120 @@
+# Hermes gateway, durable video worker, and the private capture service.
+# Run through release.sh. Secrets stay outside the repo: pass an env file
+# (default ~/.hermes/.env) with `docker compose --env-file`.
+#
+#   HERMES_IMAGE   Hermes image tag, built from this directory.
+#   CAPTURE_IMAGE  Capture image tag (used in video-capture/docker/compose.yaml).
+#   OPENROUTER_API_KEY, AGENT_BROWSER_EXECUTABLE_PATH  read from the env file.
+#
+# Keep the project name stable. The running containers belong to the project
+# "deployment", so `up -d` recreates them in place instead of colliding.
+name: ${COMPOSE_PROJECT_NAME:-deployment}
+
+include:
+  - path: video-capture/docker/compose.yaml
+
+services:
+  hermes:
+    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.1}
+    pull_policy: never
+    build:
+      # Context is this directory so the image can copy both runtime-patch/
+      # and video-capture/scripts/ (see runtime-patch/Dockerfile).
+      context: .
+      dockerfile: runtime-patch/Dockerfile
+    container_name: hermes
+    restart: unless-stopped
+    stop_grace_period: 60s
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:9119:9119"
+    environment:
+      TZ: Asia/Kuala_Lumpur
+      HERMES_DASHBOARD: "1"
+      HERMES_BACKUP_DIR: /backups
+      HERMES_MEDIA_ALLOW_DIRS: /vault
+      HERMES_MEDIA_DELIVERY_STRICT: "1"
+      OBSIDIAN_VAULT_PATH: /vault
+      VIDEO_CAPTURE_URL: http://video-capture:8080
+      AGENT_BROWSER_EXECUTABLE_PATH: ${AGENT_BROWSER_EXECUTABLE_PATH:-/opt/data/tools/google-chrome-stable-arm64/opt/google/chrome/chrome}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    command: ["gateway", "run"]
+    networks:
+      - default
+      - capture
+    volumes:
+      - type: volume
+        source: hermes-data
+        target: /opt/data
+      - type: volume
+        source: capture-media
+        target: /opt/data/cache/videos
+      - type: bind
+        source: ${HOME}/Desktop/codes
+        target: /workspace
+        read_only: true
+      - type: bind
+        source: ${HOME}/Desktop/sidehus
+        target: /sidehus
+        read_only: true
+      - type: bind
+        source: ${HOME}/Documents/second-brain
+        target: /vault
+        # The second-brain container is the only writer of the vault.
+        read_only: true
+      - type: bind
+        source: ${HOME}/Documents/hermes-backups
+        target: /backups
+
+  video-worker:
+    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.1}
+    pull_policy: never
+    container_name: hermes-video-worker
+    user: hermes
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    entrypoint: ["/opt/hermes/.venv/bin/python", "/opt/durable-video/runner.py"]
+    environment:
+      TZ: Asia/Kuala_Lumpur
+      HOME: /opt/data
+      HERMES_HOME: /opt/data
+      VIDEO_CAPTURE_URL: http://video-capture:8080
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    networks:
+      - default
+      - capture
+    volumes:
+      - type: volume
+        source: hermes-data
+        target: /opt/data
+      - type: volume
+        source: capture-media
+        target: /opt/data/cache/videos
+      - type: bind
+        source: ${HOME}/Documents/second-brain
+        target: /vault
+        read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import json,os; from pathlib import Path; p=json.loads(Path('/opt/data/durable-video/heartbeat.json').read_text()); os.kill(p['pid'],0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  hermes-data:
+    external: true
+    name: hermes-data
+
+networks:
+  default: {}

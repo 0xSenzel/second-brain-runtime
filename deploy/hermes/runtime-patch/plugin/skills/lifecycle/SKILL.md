@@ -17,7 +17,7 @@ not prove capture or analysis has started.
 For an item in the receipt, inspect the existing job:
 
 ```sh
-/opt/hermes/.venv/bin/python /opt/data/scripts/social_video_workflow.py status ITEM_ID
+/opt/hermes/.venv/bin/python /opt/video-capture/scripts/social_video_workflow.py status ITEM_ID
 ```
 
 Read that item's `artifacts.result` before summarizing it. If the item does not exist yet,

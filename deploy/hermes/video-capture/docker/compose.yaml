@@ -1,7 +1,7 @@
 # Include this service in the main deployment; it never mounts hermes-data.
 services:
   video-capture:
-    image: hermes-video-capture:20261201.1
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.1}
     build:
       context: ..
       dockerfile: docker/Dockerfile

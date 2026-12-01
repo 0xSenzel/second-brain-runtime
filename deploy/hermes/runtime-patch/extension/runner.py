@@ -11,7 +11,7 @@ import threading
 import time
 import urllib.request
 
-from inbox import Inbox, atomic_json, home_path, load_workflow, verify_workflow
+from inbox import Inbox, atomic_json, home_path, load_workflow
 from retention import prune_owned
 
 
@@ -99,7 +99,6 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
         next_prune = 0.0
         while not stop.is_set():
             try:
-                verify_workflow(home)
                 atomic_json(store.root / "heartbeat.json", {"at": time.time(), "pid": os.getpid(),
                             "owns_workflow_worker": daemon is not None})
                 if not dry_run:

@@ -58,16 +58,13 @@ browser inside Hermes and saved the work item ID as a fake capture job ID. The r
 wrapper then queried the service for that ID and the service's 404 ("capture job not
 found") replaced the real TikTok error.
 
-- `workflow/social_video_workflow.py`: the live `/opt/data/scripts` workflow with the TikTok
-  branch removed. TikTok now submits to the capture service like Douyin. `inbox.py`
-  `WORKFLOW_SHA256` gates this exact file (`3d5a9825…`). Copy it to
-  `/opt/data/scripts/social_video_workflow.py` in the same window as the image rollout.
+- `video-capture/scripts/social_video_workflow.py`: baked into the image at
+  `/opt/video-capture/scripts/` (see "Video scripts"). TikTok submits to the capture service
+  like Douyin. `inbox.load_workflow` imports it from that path. The old `WORKFLOW_SHA256`
+  gate and `verify_workflow` are gone: the image is immutable, so the file cannot drift.
 - `extension/runner.py`: a status lookup never replaces the capture's own error. A 404 for a
   saved job (`CaptureJobNotFound` from `capture_remote.py`) counts as lost state and gets one
   bounded recapture, like an expired job.
-- The capture service, client, and extractor changes live in `~/.hermes/video-saving` and
-  ship with `~/.hermes/deployment/update-video-capture.sh`. Deploy that first.
-
 ## Tests
 
 Run from this directory: `cd extension && python3 -m unittest discover -s tests -p "test_*.py"`.
@@ -77,28 +74,61 @@ and exercise Telegram intake code this port does not touch. With `--with python-
 the other 5 `test_plugin` tests pass. The image build runs the full suite through
 `selfcheck.py`, where those internals exist.
 
-## Rebuild (existing procedure, from `~/.hermes/deployment/hermes-runtime/README.md` and `Dockerfile`)
+## Video scripts
 
-The Dockerfile copies `extension/` to `/opt/durable-video/` and `plugin/` to
-`/opt/hermes/plugins/durable-video/`, then `apply_runtime.py`, `test_apply_runtime.py` and
-`selfcheck.py` run with no network. `selfcheck.py` discovers `test*.py` in
-`/opt/durable-video/tests`, so these tests gate the build.
+The Hermes image also carries the Hermes-side video scripts, copied from
+`../video-capture/scripts/` to `/opt/video-capture/scripts/` (root-owned, read-only to the
+`hermes` user). The `hermes-data` volume at `/opt/data` holds data only: `cache/videos`,
+`social-video-work`, `video-jobs`, `durable-video`. Nothing installs scripts into it.
+
+- `runtime_paths.py` defines the data locations. `VIDEO_DATA_ROOT` overrides the data root
+  (default `/opt/data`). The media cache is `<root>/cache/videos`, workflow state is
+  `<root>/social-video-work`, and retained jobs are `<root>/video-jobs`.
+- The capture image keeps its own `capture-douyin.py`, the service-side worker. The Hermes
+  client of the same name is a copy of `capture_remote.py`, made by the Dockerfile.
+- `VIDEO_CAPTURE_SCRIPTS` overrides the scripts directory that `inbox.load_workflow` imports
+  from. Use it only in tests.
+- The skills call the scripts at `/opt/video-capture/scripts/`.
+
+## Build and release
+
+The build context is `deploy/hermes` (not `runtime-patch/`), so one image copies both
+`runtime-patch/` and `video-capture/scripts/`. `Dockerfile.dockerignore` limits the context to
+those paths. The build runs `apply_runtime.py`, `test_apply_runtime.py` and `selfcheck.py`
+(78 tests) with no network, then imports the baked scripts.
 
 ```bash
-DEP=~/.hermes/deployment
-cp -R $DEP/hermes-runtime $DEP/hermes-runtime.pre-v4.bak                 # [LIVE: backup dir]
-cp -R deploy/hermes/runtime-patch/extension deploy/hermes/runtime-patch/plugin $DEP/hermes-runtime/   # [LIVE]
-# bump the tag in $DEP/compose.yaml for hermes AND video-worker, for example
-#   hermes-local:durable-video-20261104.1 -> hermes-local:durable-video-20261104.2   [LIVE]
-cd $DEP && docker compose --env-file ../.env build hermes                 # [LIVE: new image, no restart]
-# at deploy step 4 (after migration and config switch):
-docker compose --env-file ../.env up -d --no-deps hermes video-worker     # [LIVE: restarts both]
-docker exec --user hermes hermes /opt/hermes/.venv/bin/python /opt/durable-video/inbox.py status
+cd deploy/hermes
+docker build -f runtime-patch/Dockerfile -t hermes-local:TAG .   # build only; no restart
+./release.sh                                                       # check, build, tag rollback, recreate
 ```
 
-Rollback: restore `hermes-runtime.pre-v4.bak`, set the compose tag back to
-`hermes-local:durable-video-20261104.1` (the old image stays on disk), and recreate both services.
-That old image only matches a schema 3 vault.
+`release.sh` runs `check.sh` if present, builds the capture image and the Hermes image,
+refuses while the capture service has active or queued work, tags `hermes-video-capture:rollback`
+and `hermes-local:rollback`, then recreates capture, then `hermes` and `video-worker`.
+`compose.yaml` takes image tags from `HERMES_IMAGE` and `CAPTURE_IMAGE`; secrets come from
+`~/.hermes/.env` (`HERMES_ENV_FILE` overrides it). To release a new version, change the
+default tags in `compose.yaml` and `video-capture/docker/compose.yaml`, or export the variables.
+A script change needs a Hermes image rebuild and recreate; no file copy into the volume remains.
+
+Check after a release:
+
+```bash
+docker exec --user hermes hermes /opt/hermes/.venv/bin/python /opt/durable-video/inbox.py status
+docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py --help
+```
+
+Rollback: retag the rollback image to the release tag, then recreate the services.
+The Hermes image carries its scripts, so one retag restores code and scripts together.
+
+```bash
+docker tag hermes-local:rollback hermes-local:TAG     # TAG = HERMES_IMAGE tag in compose.yaml
+docker compose --env-file ~/.hermes/.env -f deploy/hermes/compose.yaml up -d --no-deps hermes video-worker
+```
+
+Use the same pattern for `hermes-video-capture:rollback` and `video-capture`. Keep the capture
+service idle during that step. The previous image stays on disk until you remove it. A rollback
+across a vault schema change needs a matching vault; an older image only matches its own schema.
 
 ## Not ported or not verified
 
