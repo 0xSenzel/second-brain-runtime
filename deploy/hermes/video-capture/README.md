@@ -126,6 +126,24 @@ the exact proposal its required user approval before any real save. Use
 saving. This releases only that job's capture pin. A saved review releases its pin only
 after its recorded save, file, summary, link, and search checks pass.
 
+### Error codes, queue, and health
+
+Every failed, cancelled, or expired job has an `error_code` from `scripts/capture_errors.py`
+and a safe `error` message (no URL queries, cookies, or tokens). `capture_classify.py` holds
+the mapping from collector codes and exceptions to those codes. The client and the CLI JSON
+output return the same `error_code`. The workflow retries only retryable codes, with
+exponential backoff (30 s, then 60 s, 120 s, ... capped at 30 min) and stops after 5 attempts.
+
+The service keeps a SQLite lookup index at `/var/lib/capture/jobs.sqlite3`. `job.json` stays
+the source of truth, and the service rebuilds the index from those files at startup. Queued
+jobs resume in submission order after a restart. `CAPTURE_WORKERS` (default `1`, maximum `8`)
+sets how many jobs run at once. At most one job runs per platform at a time.
+
+`GET /jobs/JOB_ID?wait=SECONDS` returns when the job leaves `queued` or `running`, or after
+the timeout (at most 30 s). The client uses it and falls back to polling on an older service.
+`GET /health` lists, per platform since the service started, completed jobs, failed jobs by
+`error_code`, the last failure, and the consecutive failure count.
+
 ## Update capture
 
 For this deployment, run:

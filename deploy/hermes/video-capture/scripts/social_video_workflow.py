@@ -17,9 +17,36 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from capture_errors import CODES, CaptureError, is_retryable
+
 BASE = Path(__file__).resolve().parent
 DEFAULT_ROOT = BASE.parent / 'social-video-work'
 TERMINAL = {'completed', 'partial', 'blocked', 'failed'}
+MAX_RETRYABLE_ATTEMPTS = 5      # retryable failures per phase before the item is failed
+BACKOFF_BASE_SECONDS = 30
+BACKOFF_MAX_SECONDS = 1800
+# Only for exceptions and items saved before error codes existed.
+LEGACY_BLOCK_WORDS = ('captcha', 'login', 'sign-in', 'access denied', 'request_blocked')
+
+
+def backoff_seconds(attempt):
+    """Delay before retry number `attempt` (1-based): 30 s, 60 s, 120 s, ... capped at 30 min."""
+    return min(BACKOFF_BASE_SECONDS * 2 ** max(0, attempt - 1), BACKOFF_MAX_SECONDS)
+
+
+def failure_code(exc):
+    """Shared error code for an exception, or None when it carries none (legacy callers)."""
+    if isinstance(exc, CaptureError):
+        return exc.code
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+        return 'tracking_interrupted'
+    return None
+
+
+def legacy_code(error):
+    """Code for an uncoded error message. This is the only place that searches message text."""
+    lowered = str(error or '').lower()
+    return 'blocked_access' if any(word in lowered for word in LEGACY_BLOCK_WORDS) else 'collector_failed'
 
 
 def write_json(path, value):
@@ -81,12 +108,13 @@ class Workflow:
                             'asr_python': asr_python, 'processing_requested': True, 'state': 'queued', 'error': None,
                             'created_at': now, 'updated_at': now, 'captured_at': None,
                             'processing_started_at': None, 'finished_at': None,
+                            'error_code': None, 'retry_count': 0, 'retry_at': None,
                             'artifacts': {'capture': str(directory / 'capture.json'),
                                           'result': str(directory / 'result.json')}}
                     try:
                         item['platform'] = platform_for(url)
                     except ValueError as exc:
-                        item.update(state='blocked', error=str(exc), finished_at=now)
+                        item.update(state='blocked', error=str(exc), error_code='unsupported', finished_at=now)
                     self.save(item)
                 result.append(item)
         return result
@@ -99,6 +127,7 @@ class Workflow:
             if item['state'] != 'completed':
                 has_capture = Path(item['artifacts']['capture']).is_file()
                 self.save(item, state='captured' if has_capture else 'queued', error=None, finished_at=None,
+                          error_code=None, retry_count=0, retry_at=None,
                           capture_job_id=item['capture_job_id'] if has_capture else None,
                           previous_capture_job_ids=item.get('previous_capture_job_ids', []) +
                           ([item['capture_job_id']] if not has_capture and item['capture_job_id'] else []))
@@ -108,6 +137,8 @@ class Workflow:
         item = self.status(item_id)
         if item['state'] in TERMINAL:
             return item
+        if item.get('retry_at') and time.time() < float(item['retry_at']):
+            return item  # backing off after a retryable failure
         try:
             timings = dict(item.get('timings') or {})
             if timings.get('queue_wait_seconds') is None and item.get('created_at') is not None:
@@ -128,7 +159,8 @@ class Workflow:
             artifacts = {**item['artifacts'], 'media': capture.get('file')}
             self.save(item, state='captured', canonical_url=capture.get('canonical_url') or capture.get('final_url'),
                       post_id=capture.get('post_id') or capture.get('video_id'), artifacts=artifacts,
-                      captured_at=item['captured_at'] or time.time(), error=None)
+                      captured_at=item['captured_at'] or time.time(), error=None,
+                      error_code=None, retry_count=0, retry_at=None)
             # Persist the identity BEFORE starting analysis. Reconnect uses this same ID and paths.
             self.save(item, state='processing', processing_job_id=item['processing_job_id'] or item_id,
                       processing_started_at=item['processing_started_at'] or time.time())
@@ -146,16 +178,33 @@ class Workflow:
             timings = dict(item.get('timings') or {})
             if item.get('created_at') is not None:
                 timings['workflow_total_seconds'] = round(max(0.0, time.time() - float(item['created_at'])), 3)
+            code = result.get('error_code')
             return self.save(item, state=state, error=result.get('error') or '; '.join(errors) or None,
+                             error_code=code if state in {'blocked', 'failed'} and code in CODES else None,
                              finished_at=time.time(), timings=timings)
-        except (TimeoutError, subprocess.TimeoutExpired) as exc:
-            return self.save(item, state='queued', error='Tracking interrupted: ' + str(exc))
         except Exception as exc:
-            # Captcha/login/access stops stay visible and never trigger automatic retries.
-            error = str(exc)
-            blocked = any(word in error.lower() for word in ('captcha', 'login', 'sign-in', 'access denied', 'request_blocked'))
-            return self.save(item, state='blocked' if blocked else 'failed', error=error,
-                             finished_at=time.time())
+            return self.fail_item(item, exc)
+
+    def fail_item(self, item, exc):
+        """Decide blocked, requeue-with-backoff, or failed from the error code.
+
+        Access blocks stay visible and never retry. Retryable codes requeue with bounded
+        exponential backoff stored on the item. Everything else is failed.
+        """
+        error = str(exc)
+        code = failure_code(exc) or legacy_code(error)
+        if code == 'blocked_access':
+            return self.save(item, state='blocked', error=error, error_code=code, finished_at=time.time())
+        if is_retryable(code):
+            attempts = int(item.get('retry_count') or 0) + 1
+            if attempts >= MAX_RETRYABLE_ATTEMPTS:
+                return self.save(item, state='failed', error_code=code, retry_count=attempts, retry_at=None,
+                                 error=f'Gave up after {attempts} attempts ({code}): {error}',
+                                 finished_at=time.time())
+            return self.save(item, state='queued', error_code=code, retry_count=attempts,
+                             retry_at=time.time() + backoff_seconds(attempts),
+                             error=('Tracking interrupted: ' + error) if code == 'tracking_interrupted' else error)
+        return self.save(item, state='failed', error=error, error_code=code, finished_at=time.time())
 
     def run_pending(self, backend, limit=2):
         if not 1 <= limit <= 4:
@@ -212,9 +261,14 @@ class Runtime:
             job_id = record['id']
             save(capture_job_id=job_id)
         # Existing validators still prove post identity, first-party origin, and decode.
-        capture = (self.extractor._capture_youtube_url(item['original_url'], capture_job_id=job_id)
-                if item['platform'] == 'youtube' else
-                self.extractor._capture_social_url(item['original_url'], capture_job_id=job_id))
+        try:
+            capture = (self.extractor._capture_youtube_url(item['original_url'], capture_job_id=job_id)
+                    if item['platform'] == 'youtube' else
+                    self.extractor._capture_social_url(item['original_url'], capture_job_id=job_id))
+        except CaptureError:
+            raise
+        except RuntimeError as exc:
+            raise self.coded_failure(client, job_id, exc)
         # Keep the source beyond the service's six-hour scratch lifetime. Never release another owner's pin.
         owner = 'workflow:' + item['id']
         client.pin(job_id, owner=owner)
@@ -223,14 +277,14 @@ class Runtime:
             target = Path(item['artifacts']['capture']).parent / source.name
             temporary = target.with_suffix('.retaining')
             if shutil.disk_usage(target.parent).free < source.stat().st_size + 256 * 1024 * 1024:
-                raise OSError('Insufficient disk space to retain captured media')
+                raise CaptureError('insufficient_space', 'Insufficient disk space to retain captured media')
             shutil.copyfile(source, temporary)
             with temporary.open('rb') as stream:
                 digest = hashlib.file_digest(stream, 'sha256').hexdigest()
             expected = capture.get('sha256') or (capture.get('integrity') or {}).get('sha256')
             if not expected or digest != expected:
                 temporary.unlink(missing_ok=True)
-                raise RuntimeError('Retained media does not match the trusted capture hash')
+                raise CaptureError('verification_failed', 'Retained media does not match the trusted capture hash')
             temporary.replace(target)
             capture = {**capture, 'capture_media_path': str(source), 'file': str(target), 'pin_owner': owner}
             write_json(item['artifacts']['capture'], capture)
@@ -240,6 +294,20 @@ class Runtime:
             if capture.get('pin_owner'):
                 capture['pin_owner'] = None
                 write_json(item['artifacts']['capture'], capture)
+
+    @staticmethod
+    def coded_failure(client, job_id, exc):
+        """The extractor reports failures as plain text. Read the job's code from the service."""
+        try:
+            job = client.get(job_id)
+        except Exception:
+            return exc  # a failed lookup never replaces the capture's own error
+        code = job.get('error_code')
+        if job.get('status') in {'failed', 'cancelled', 'expired'} and code in CODES:
+            coded = CaptureError(code, job.get('error') or str(exc))
+            coded.__cause__ = exc
+            return coded
+        return exc
 
     def process(self, item):
         capture = json.loads(Path(item['artifacts']['capture']).read_text())

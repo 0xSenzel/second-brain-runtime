@@ -13,13 +13,29 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from capture_errors import CODES, CaptureError
 
-class CaptureTrackingInterrupted(TimeoutError):
-    """The service job may still be running; reconnect with its saved ID."""
+LONG_POLL_SECONDS = 25  # the service caps a long poll at 30 seconds
 
 
-class CaptureJobNotFound(RuntimeError):
-    """The service has no record of this job ID; it was never created or its state was lost."""
+class CaptureTrackingInterrupted(CaptureError, TimeoutError):
+    """The service job may still be running; reconnect with its saved ID.
+
+    Code ``tracking_interrupted``. It stays a TimeoutError because callers catch that.
+    """
+
+    def __init__(self, message=""):
+        super().__init__("tracking_interrupted", message)
+
+
+class CaptureJobNotFound(CaptureError):
+    """The service has no record of this job ID; it was never created or its state was lost.
+
+    Code ``not_found``.
+    """
+
+    def __init__(self, message=""):
+        super().__init__("not_found", message)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -35,14 +51,14 @@ class CaptureClient:
         self.base_url = base_url.rstrip("/")
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
-    def request(self, method, path, body=None):
+    def request(self, method, path, body=None, timeout=15):
         request = urllib.request.Request(
             self.base_url + path, method=method,
             data=json.dumps(body).encode() if body is not None else None,
             headers={"Content-Type": "application/json"},
         )
         try:
-            with self.opener.open(request, timeout=15) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             try:
@@ -61,10 +77,13 @@ class CaptureClient:
             body["platform"] = platform
         return self.request("POST", "/jobs", body)
 
-    def get(self, job_id):
+    def get(self, job_id, wait=None):
+        """Fetch a job. With wait=<seconds>, the service holds the request until the job finishes."""
         import re
         if not re.fullmatch(r"[0-9a-f]{32}", job_id):
             raise ValueError("invalid capture job ID")
+        if wait:
+            return self.request("GET", f"/jobs/{job_id}?wait={int(wait)}", timeout=int(wait) + 15)
         return self.request("GET", "/jobs/" + job_id)
 
     def cancel(self, job_id):
@@ -88,24 +107,42 @@ class CaptureClient:
     def wait(self, job_id, request_url=None):
         deadline = time.monotonic() + 3660
         previous = None
+        long_poll = getattr(self, "long_poll", True)
         while time.monotonic() < deadline:
-            job = self.get(job_id)
+            started = time.monotonic()
+            if long_poll:
+                try:
+                    job = self.get(job_id, wait=LONG_POLL_SECONDS)
+                except CaptureJobNotFound:
+                    # An older service reads "<id>?wait=N" as a malformed ID. If the plain
+                    # lookup works, the job exists and only long polling is missing.
+                    job = self.get(job_id)
+                    long_poll = self.long_poll = False
+            else:
+                job = self.get(job_id)
             stage = job.get("progress")
             if stage and stage != previous:
                 print(json.dumps({"capture_job": job_id, **stage}), file=sys.stderr, flush=True)
                 previous = stage
             if job["status"] not in {"running", "queued"}:
+                code = job.get("error_code")
                 if job["status"] == "expired":
-                    raise RuntimeError(job["error"])
+                    raise CaptureError(code if code in CODES else "expired", job.get("error") or "capture expired")
                 result = job.get("result") or {
                     "ok": False, "status": "failed", "media_source_verified": False,
                     "error": job.get("error", "capture failed"), "capture_job": job_id,
                 }
+                if job["status"] in {"failed", "cancelled"} and code in CODES:
+                    # Keep the collector's own code for diagnosis; decisions use the shared one.
+                    own = result.get("error_code")
+                    result = {**result, "error_code": code,
+                              **({"collector_error_code": own} if own and own != code else {})}
                 if request_url and request_url != job.get("url"):
                     result = {**result, "requested_url": request_url, "capture_reused": True}
                 return result
-            time.sleep(2)
-        raise RuntimeError(f"capture is still running; reconnect with --wait {job_id}")
+            if not long_poll or time.monotonic() - started < 0.5:
+                time.sleep(1 if long_poll else 2)  # polling, or a service that ignored wait
+        raise CaptureTrackingInterrupted(f"capture is still running; reconnect with --wait {job_id}")
 
 
 def check_output(result, outdir):
@@ -155,8 +192,10 @@ def main(argv=None, *, expected_platform=None):
     except (OSError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "status": "failed", "media_source_verified": False,
                   "error": str(exc), "capture_job": job_id}
-        if job_id and (isinstance(exc, CaptureTrackingInterrupted) or "still running" in str(exc)):
-            result.update(status="queued", error_code="tracking_interrupted")
+        if isinstance(exc, CaptureError):
+            result["error_code"] = exc.code
+        if job_id and isinstance(exc, CaptureTrackingInterrupted):
+            result.update(status="queued")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("ok") is True else 1
 
