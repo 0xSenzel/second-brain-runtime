@@ -5,6 +5,7 @@ collects them into the registry. Standard library only, so both images can impor
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,3 +162,31 @@ class Platform:
 
     def record(self, job: dict, result: dict, hashes: dict | None = None) -> dict:
         return self.normalize(self, job, result, hashes or {})
+
+
+REQUEST_SCHEMA = 1
+
+
+def collector_request(argv: list[str], default_outdir: str = "/opt/data/cache/videos") -> dict:
+    """Read a collector's input: ``--request PATH`` (from the service) or ``URL [OUTDIR]`` by hand.
+
+    The request names the job, URL, platform, output directory, deadline, and byte limit.
+    A collector stamps ``platform`` and ``submitted_url`` from it on every result.
+    """
+    if len(argv) == 2 and argv[0] == "--request":
+        request = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
+        if request.get("schema") != REQUEST_SCHEMA or not request.get("url") or not request.get("outdir"):
+            raise ValueError("collector request must have schema 1, url, and outdir")
+        return request
+    if not argv or argv[0].startswith("-"):
+        raise ValueError("usage: COLLECTOR URL [OUTDIR] | COLLECTOR --request PATH")
+    return {"schema": REQUEST_SCHEMA, "url": argv[0], "outdir": argv[1] if len(argv) > 1 else default_outdir,
+            "platform": None, "job_id": None, "deadline_s": None, "max_bytes": None}
+
+
+def envelope(result: dict, request: dict) -> dict:
+    """Add the shared result fields every collector reports."""
+    if request.get("platform"):
+        result.setdefault("platform", request["platform"])
+    result.setdefault("submitted_url", request["url"])
+    return result

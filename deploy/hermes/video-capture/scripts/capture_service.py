@@ -121,7 +121,12 @@ def run_capture(url, outdir, progress_path, cancel_event=None):
         platform = capture_platforms.detect(url, default="douyin")
     rules = capture_platforms.get(platform)
     max_bytes = rules.max_bytes
-    command = [sys.executable, str(Path(__file__).with_name(rules.worker)), url, str(outdir)]
+    request_path = Path(progress_path).parent / "request.json"
+    request_path.write_text(json.dumps({
+        "schema": 1, "job_id": Path(outdir).name, "url": url, "platform": platform,
+        "outdir": str(outdir), "deadline_s": CAPTURE_SECONDS, "max_bytes": max_bytes,
+    }) + "\n", encoding="utf-8")
+    command = [sys.executable, str(Path(__file__).with_name(rules.worker)), "--request", str(request_path)]
     process = None
     last_scan = float("-inf")
 

@@ -531,6 +531,8 @@ async def capture(url, outdir):
 if __name__ == "__main__":
     if sys.platform != "darwin" and not os.environ.get("DISPLAY"):
         raise SystemExit(run_with_display(sys.argv[1:]))
-    u = sys.argv[1]
-    d = sys.argv[2] if len(sys.argv) > 2 else "/opt/data/cache/videos"
-    print(json.dumps(asyncio.run(capture(u, d)), ensure_ascii=False, indent=2))
+    from capture_base import collector_request, envelope
+
+    request = collector_request(sys.argv[1:])
+    result = envelope(asyncio.run(capture(request["url"], request["outdir"])), {**request, "platform": request.get("platform") or "douyin"})
+    print(json.dumps(result, ensure_ascii=False, indent=2))

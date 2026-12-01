@@ -400,6 +400,8 @@ def capture_with_retry(url, outdir, attempts=3):
 
 
 if __name__ == "__main__":
-    u = sys.argv[1]
-    d = sys.argv[2] if len(sys.argv) > 2 else "/opt/data/cache/videos"
-    print(json.dumps(capture_with_retry(u, d), ensure_ascii=False, indent=2))
+    from capture_base import collector_request, envelope
+
+    request = collector_request(sys.argv[1:])
+    result = envelope(capture_with_retry(request["url"], request["outdir"]), request)
+    print(json.dumps(result, ensure_ascii=False, indent=2))

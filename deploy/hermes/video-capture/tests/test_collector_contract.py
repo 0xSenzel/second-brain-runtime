@@ -113,5 +113,56 @@ class DouyinContractTests(unittest.TestCase):
         self.assertIn("different platform than its job", job["error"])
 
 
+class CollectorRequestTests(unittest.TestCase):
+    def setUp(self):
+        import capture_base
+        self.base = capture_base
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_the_service_writes_a_request_and_passes_it_to_the_collector(self):
+        outdir = self.root / "media" / ("a" * 32)
+        progress = self.root / "state" / "progress.jsonl"
+        outdir.mkdir(parents=True)
+        progress.parent.mkdir(parents=True)
+        seen = {}
+
+        class Child:
+            pid, returncode = 127, 0
+
+            def __init__(self, command, stdout, **kwargs):
+                seen["command"] = command
+                stdout.write("{}")
+                stdout.flush()
+
+            def poll(self):
+                return 0
+
+        with patch.object(service.subprocess, "Popen", Child):
+            service.run_capture(URL, outdir, progress)
+        self.assertEqual(seen["command"][-2:], ["--request", str(progress.parent / "request.json")])
+        request = self.base.collector_request(seen["command"][-2:])
+        self.assertEqual((request["url"], request["platform"], request["job_id"]), (URL, "douyin", "a" * 32))
+        self.assertEqual((request["deadline_s"], request["max_bytes"]), (3600, 2 * 1024 ** 3))
+
+    def test_a_collector_still_runs_by_hand_and_stamps_the_envelope(self):
+        request = self.base.collector_request([URL, "/tmp/out"])
+        self.assertEqual((request["url"], request["outdir"]), (URL, "/tmp/out"))
+        result = self.base.envelope({"ok": False}, {**request, "platform": "douyin"})
+        self.assertEqual((result["platform"], result["submitted_url"]), ("douyin", URL))
+        # A collector's own value is kept, so verification can reject a mismatch.
+        self.assertEqual(self.base.envelope({"platform": "tiktok"}, {**request, "platform": "douyin"})["platform"],
+                         "tiktok")
+
+    def test_a_malformed_request_is_refused(self):
+        bad = self.root / "request.json"
+        bad.write_text(json.dumps({"schema": 2, "url": URL, "outdir": "/tmp"}))
+        with self.assertRaises(ValueError):
+            self.base.collector_request(["--request", str(bad)])
+        with self.assertRaises(ValueError):
+            self.base.collector_request([])
+
+
 if __name__ == "__main__":
     unittest.main()

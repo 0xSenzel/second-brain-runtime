@@ -2,7 +2,6 @@
 """Capture and verify one public YouTube video through the private service."""
 from __future__ import annotations
 
-import argparse
 import importlib.metadata
 import json
 import math
@@ -451,11 +450,10 @@ def capture(url: str, output: Path, _progress_path: Path) -> dict[str, Any]:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("url")
-    parser.add_argument("outdir", nargs="?", default="/opt/data/cache/videos")
-    args = parser.parse_args(argv)
-    result = capture(args.url, Path(args.outdir), Path("/dev/stderr"))
+    from capture_base import collector_request, envelope
+
+    request = collector_request(list(sys.argv[1:] if argv is None else argv))
+    result = envelope(capture(request["url"], Path(request["outdir"]), Path("/dev/stderr")), request)
     print(json.dumps(result, ensure_ascii=False))
     # The service stores structured failures returned by the worker.
     return 0
