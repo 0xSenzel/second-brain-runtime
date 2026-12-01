@@ -10,15 +10,16 @@
 #                   test_social_video_workflow, test_capture_deadline_workflow)
 #                   and the runtime-patch extension tests
 #
-# Override the images with CAPTURE_IMAGE and HERMES_IMAGE.
+# The images default to the release tags in compose.yaml, the images release.sh
+# builds and ships. Override them with CAPTURE_IMAGE and HERMES_IMAGE.
 set -eu
 
-CAPTURE_IMAGE=${CAPTURE_IMAGE:-hermes-video-capture:20261201.1}
-HERMES_IMAGE=${HERMES_IMAGE:-hermes-local:durable-video-20261201.1}
+here=$(cd "$(dirname "$0")" && pwd)
+CAPTURE_IMAGE=${CAPTURE_IMAGE:-$(docker compose -f "$here/compose.yaml" config --images video-capture)}
+HERMES_IMAGE=${HERMES_IMAGE:-$(docker compose -f "$here/compose.yaml" config --images hermes)}
 HERMES_PYTHON=/opt/hermes/.venv/bin/python
 HERMES_MODULES="test_video_sampling test_workflow_runtime test_social_video_workflow test_capture_deadline_workflow"
 
-here=$(cd "$(dirname "$0")" && pwd)
 capture_dir=$here/video-capture
 patch_dir=$here/runtime-patch
 

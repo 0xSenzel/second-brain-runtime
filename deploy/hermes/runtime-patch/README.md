@@ -103,8 +103,8 @@ docker build -f runtime-patch/Dockerfile -t hermes-local:TAG .   # build only; n
 ./release.sh                                                       # check, build, tag rollback, recreate
 ```
 
-`release.sh` runs `check.sh` if present, builds the capture image and the Hermes image,
-refuses while the capture service has active or queued work, tags `hermes-video-capture:rollback`
+`release.sh` builds the capture image and the Hermes image, runs `check.sh` against those
+built images, refuses while the capture service has active or queued work, tags `hermes-video-capture:rollback`
 and `hermes-local:rollback`, then recreates capture, then `hermes` and `video-worker`.
 `compose.yaml` takes image tags from `HERMES_IMAGE` and `CAPTURE_IMAGE`; secrets come from
 `~/.hermes/.env` (`HERMES_ENV_FILE` overrides it). To release a new version, change the

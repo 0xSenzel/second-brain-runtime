@@ -1,6 +1,7 @@
 #!/bin/sh
-# Ordered release: check, build capture, build Hermes, require an idle capture
-# service, tag rollback images, then recreate capture first and Hermes second.
+# Ordered release: build capture, build Hermes, test those built images, require
+# an idle capture service, tag rollback images, then recreate capture first and
+# Hermes second.
 # Secrets stay outside the repo: HERMES_ENV_FILE (default ~/.hermes/.env).
 set -eu
 umask 077
@@ -52,18 +53,17 @@ if [ ! -f "$ENV_FILE" ]; then
   exit 1
 fi
 
-# 1. Repository checks.
-if [ -f "$HERE/check.sh" ]; then
-  sh "$HERE/check.sh"
-fi
-
-# 2. Build capture, then Hermes. Neither build touches a running container.
+# 1. Build capture, then Hermes. Neither build touches a running container.
 compose build --provenance=false video-capture
 compose build --provenance=false hermes
 CAPTURE_IMAGE_REF=$(compose config --images video-capture)
 HERMES_IMAGE_REF=$(compose config --images hermes)
 NEW_CAPTURE=$(docker image inspect --format '{{.Id}}' "$CAPTURE_IMAGE_REF")
 NEW_HERMES=$(docker image inspect --format '{{.Id}}' "$HERMES_IMAGE_REF")
+
+# 2. Test the images just built, so the release ships exactly what passed.
+# A failure stops here; no container has changed.
+CAPTURE_IMAGE=$CAPTURE_IMAGE_REF HERMES_IMAGE=$HERMES_IMAGE_REF sh "$HERE/check.sh"
 
 # 3. Capture must be idle before it is recreated.
 check_idle
