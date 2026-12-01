@@ -51,6 +51,23 @@ untouched: the manifest hash-gates only the four patched Hermes files, not these
 - **Skill** (`lifecycle/SKILL.md`): proposal and `brain_prepare_save` text replaced with the
   `brain_capture` flow. The video hooks assume `content` is text, not a file path.
 
+## Capture job identity (TikTok via the capture service)
+
+Every saved `capture_job_id` is a capture-service job ID. TikTok previously ran its own
+browser inside Hermes and saved the work item ID as a fake capture job ID. The resume
+wrapper then queried the service for that ID and the service's 404 ("capture job not
+found") replaced the real TikTok error.
+
+- `workflow/social_video_workflow.py`: the live `/opt/data/scripts` workflow with the TikTok
+  branch removed. TikTok now submits to the capture service like Douyin. `inbox.py`
+  `WORKFLOW_SHA256` gates this exact file (`3d5a9825…`). Copy it to
+  `/opt/data/scripts/social_video_workflow.py` in the same window as the image rollout.
+- `extension/runner.py`: a status lookup never replaces the capture's own error. A 404 for a
+  saved job (`CaptureJobNotFound` from `capture_remote.py`) counts as lost state and gets one
+  bounded recapture, like an expired job.
+- The capture service, client, and extractor changes live in `~/.hermes/video-saving` and
+  ship with `~/.hermes/deployment/update-video-capture.sh`. Deploy that first.
+
 ## Tests
 
 Run from this directory: `cd extension && python3 -m unittest discover -s tests -p "test_*.py"`.

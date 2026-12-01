@@ -15,8 +15,21 @@ from inbox import Inbox, atomic_json, home_path, load_workflow, verify_workflow
 from retention import prune_owned
 
 
+def _job_not_found_error():
+    """The capture client's 404 type; an older client without it matches nothing."""
+    try:
+        from capture_remote import CaptureJobNotFound
+    except ImportError:
+        return ()
+    return CaptureJobNotFound
+
+
 class CaptureResumeBackend:
-    """Reconnect interrupted capture jobs without retrying access blocks or cancellations."""
+    """Reconnect interrupted capture jobs without retrying access blocks or cancellations.
+
+    A saved capture_job_id always names a capture-service job. The status lookup only
+    decides whether that job's state was lost; it never replaces the capture's own error.
+    """
     def __init__(self, backend, client=None):
         self.backend, self.client = backend, client
 
@@ -26,13 +39,17 @@ class CaptureResumeBackend:
         if self.client is None:
             from capture_remote import CaptureClient
             self.client = CaptureClient(os.environ["VIDEO_CAPTURE_URL"])
-        return self.client.get(item["capture_job_id"])
+        try:
+            return self.client.get(item["capture_job_id"])
+        except _job_not_found_error():
+            # No service record: the service lost its state, or the ID was never a service job.
+            return {"status": "missing"}
 
     @staticmethod
     def needs_recapture(state):
-        return state and (state.get("status") == "expired" or
-                          state.get("status") == "failed" and
-                          state.get("error") == "capture interrupted by service restart")
+        return bool(state) and (state.get("status") in {"expired", "missing"} or
+                                state.get("status") == "failed" and
+                                state.get("error") == "capture interrupted by service restart")
 
     def capture(self, item, save):
         if self.needs_recapture(self.capture_state(item)):
@@ -43,10 +60,14 @@ class CaptureResumeBackend:
                  capture_job_id=None, restart_recaptures=attempts + 1)
         try:
             return self.backend.capture(item, save)
-        except RuntimeError:
-            if self.needs_recapture(self.capture_state(item)):
-                raise TimeoutError("Capture service restarted; reconnect using the existing work item") from None
-            raise
+        except RuntimeError as error:
+            try:
+                lost = self.needs_recapture(self.capture_state(item))
+            except Exception:
+                lost = False
+            if lost:
+                raise TimeoutError("Capture service lost the job; reconnect using the existing work item") from error
+            raise error
 
     def process(self, item):
         return self.backend.process(item)

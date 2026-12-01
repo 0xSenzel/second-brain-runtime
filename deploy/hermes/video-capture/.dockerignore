@@ -1,0 +1,6 @@
+*
+!docker/
+!docker/**
+!scripts/
+!scripts/*.py
+**/__pycache__

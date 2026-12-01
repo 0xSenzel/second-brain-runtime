@@ -1,0 +1,48 @@
+# Include this service in the main deployment; it never mounts hermes-data.
+services:
+  video-capture:
+    image: hermes-video-capture:20261201.1
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: hermes-video-capture
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    shm_size: 1gb
+    environment:
+      TZ: Asia/Kuala_Lumpur
+    volumes:
+      - type: volume
+        source: capture-state
+        target: /var/lib/capture
+      - type: volume
+        source: capture-media
+        target: /opt/data/cache/videos
+    networks:
+      - capture
+      - capture-egress
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  capture-state:
+    external: true
+    name: hermes-capture-state
+  capture-media:
+    external: true
+    name: hermes-capture-media
+
+networks:
+  capture:
+    internal: true
+  capture-egress:
+    # Douyin's player assets load faster over IPv6 on this OrbStack deployment.
+    enable_ipv6: true

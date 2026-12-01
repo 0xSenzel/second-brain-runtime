@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "base_image": "nousresearch/hermes-agent:v0.22.5@sha256:9c5561579f3ffdf333401797094ac3a743738d6c25d40f4331c7bf77b694238d",
+  "patches": [
+    {
+      "target": "/opt/hermes/agent/turn_facade_lease.py",
+      "before_sha256": "67c0aa57a489f3b587697c9217422a67d88620ff0afaed1e6838e0e15a461885",
+      "after_sha256": "ec5df19b083d22a8dd51bb3dd7ef31477cb55b704998b543cbcdbb8b3ddaeca2",
+      "source": "patched/turn_facade_lease.py"
+    },
+    {
+      "target": "/opt/hermes/plugins/platforms/telegram/adapter.py",
+      "before_sha256": "12c04c343b455dd88f4d87680e89c058f7d2e7489170924333ffe8639a3006f8",
+      "after_sha256": "cda8ff5b5230fbae7f9e660ad410da2cc3191869b36a1337f23c915a2633ab96",
+      "source": "patched/telegram_adapter.py"
+    },
+    {
+      "target": "/opt/hermes/plugins/platforms/telegram/durable_updates.py",
+      "before_sha256": null,
+      "after_sha256": "565812e65aceaedbb0a21d12dd3303a868b81a5304bf3c68a9662653a0c0f427",
+      "source": "patched/telegram_durable_updates.py"
+    },
+    {
+      "target": "/opt/hermes/hermes_cli/plugins.py",
+      "before_sha256": "a1ae6586cb5d968cb1fb6a499960c6a75e078f355ef328b5c906f73ec64aff20",
+      "after_sha256": "3c8fe40ab95f1a633b80b29e890773486a51d4d90a8c9952ac085728f465e233",
+      "source": "patched/plugins.py"
+    }
+  ]
+}

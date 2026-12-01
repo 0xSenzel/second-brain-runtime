@@ -21,7 +21,7 @@ from retention import url_keys
 HOSTS = frozenset({"v.douyin.com", "www.douyin.com", "douyin.com", "youtu.be",
                    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
                    "tiktok.com", "www.tiktok.com", "vm.tiktok.com", "vt.tiktok.com"})
-WORKFLOW_SHA256 = "e70ace5c0755e7d450948af8024568b9dbf9a225a45d60e778bb0aaac47e1db6"
+WORKFLOW_SHA256 = "3d5a982512642fbb252604a06b881bdc8bd12eb552484bf5ec252135897a6337"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
  request_id TEXT PRIMARY KEY, profile TEXT NOT NULL, bot_id TEXT NOT NULL,
