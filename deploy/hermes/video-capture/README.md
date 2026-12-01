@@ -33,17 +33,21 @@ The virtual display belongs to the service lifetime. Ubuntu's `xvfb-run` merges 
 child's standard error into standard output. Running that wrapper outside the service
 keeps each capture's JSON result separate from its progress log.
 
-The service also captures single TikTok videos with `capture-post.py`, using the image's
-pinned Playwright browser. It accepts a TikTok result only when the post ID, first-party
-post metadata, and HTTPS TikTok media hosts match the requested post. Hermes has no local
-TikTok browser runner, so every saved `capture_job_id` is a service job ID.
+The service also captures TikTok videos and photo carousels with `capture-post.py`, using the
+image's pinned Playwright browser. `capture_platforms.py` holds every platform rule, and the
+service verifies each result once with it. It accepts a TikTok result only when the post ID,
+first-party post metadata, and HTTPS TikTok media hosts match the requested post; a carousel
+also needs every slide present in the job directory. Hermes has no local TikTok browser runner,
+so every saved `capture_job_id` is a service job ID. Hermes submits and waits through
+`capture_remote.CaptureClient`, and `capture.py` is the command-line client for all platforms
+(`capture-douyin.py` and `capture-youtube.py` remain as aliases).
 
 ## Capture and reconnect
 
-From the host, start a Douyin capture through Hermes:
+From the host, start a capture through Hermes (Douyin, TikTok, or YouTube):
 
 ```sh
-docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py \
+docker exec --user hermes hermes /opt/video-capture/scripts/capture.py \
   'https://v.douyin.com/xPT6-IlysBI/'
 ```
 
@@ -51,21 +55,21 @@ The client prints a job ID before waiting. After a client timeout or disconnecti
 inspect the saved job:
 
 ```sh
-docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py --status JOB_ID
+docker exec --user hermes hermes /opt/video-capture/scripts/capture.py --status JOB_ID
 ```
 
 To wait for that job's result, run:
 
 ```sh
-docker exec --user hermes hermes /opt/video-capture/scripts/capture-douyin.py --wait JOB_ID
+docker exec --user hermes hermes /opt/video-capture/scripts/capture.py --wait JOB_ID
 ```
 
 Replace `JOB_ID` with the reported capture job ID. The service runs one capture at a time
 and keeps up to 16 pending jobs. It matches reusable captures by platform and canonical
 video ID. A verified completed capture can be reused while its media remains available.
 Client termination does not stop a capture. A service restart marks an interrupted job as
-failed and retains its progress. Cancel a queued or running job with `capture-youtube.py
---cancel JOB_ID` or `capture-douyin.py --cancel JOB_ID`.
+failed and retains its progress. Cancel a queued or running job with `capture.py
+--cancel JOB_ID`.
 
 Media files use `/opt/data/cache/videos/JOB_ID/`. An independent cleanup loop removes
 owned completed or failed scratch media older than six hours. Reports remain with
@@ -81,7 +85,7 @@ capture service's verified SHA-256.
 To capture a YouTube video or Short, run:
 
 ```sh
-docker exec --user hermes hermes /opt/video-capture/scripts/capture-youtube.py \
+docker exec --user hermes hermes /opt/video-capture/scripts/capture.py \
   'https://youtu.be/0M7EXtYko04'
 ```
 
@@ -95,7 +99,7 @@ docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
 The integrated extractor reports capture, transcription, and visual-analysis results
 separately. `status: partial` means at least one analysis component needs review. A capture
 with `error_code: request_blocked` means YouTube blocked the anonymous request; it does not
-prove that the video requires sign-in. Use `capture-youtube.py --status JOB_ID` or
+prove that the video requires sign-in. Use `capture.py --status JOB_ID` or
 `--wait JOB_ID` to inspect or reconnect to a saved job.
 
 Check the installed analysis runtime without processing media:
@@ -106,7 +110,7 @@ docker exec --user hermes hermes /opt/hermes/.venv/bin/python \
 ```
 
 For a video longer than 10 minutes or a captured file of at least 30 MiB, capture it first
-with `capture-youtube.py`. Prepare a retained analysis job by capture job ID:
+with `capture.py`. Prepare a retained analysis job by capture job ID:
 
 ```sh
 docker exec --user hermes hermes /opt/hermes/.venv/bin/python \

@@ -17,11 +17,11 @@ RUN --network=none /opt/hermes/.venv/bin/python /opt/hermes-runtime/apply_runtim
 
 # Hermes-side video scripts: code, immutable, root-owned. The data volume at
 # /opt/data holds only data. The capture service has its own copy of scripts/
-# in the capture image; its capture-douyin.py is the service worker, so the
-# Hermes client of the same name is a copy of capture_remote.py.
+# in the capture image; its capture-douyin.py is the service worker. In Hermes,
+# capture.py is the client, and capture-douyin.py is the legacy-name wrapper.
 COPY video-capture/scripts/ /opt/video-capture/scripts/
 RUN --network=none cd /opt/video-capture/scripts \
-    && cp capture_remote.py capture-douyin.py \
-    && chmod 0755 capture-douyin.py capture-youtube.py \
+    && mv capture-client-douyin.py capture-douyin.py \
+    && chmod 0755 capture.py capture-douyin.py capture-youtube.py \
     && /opt/hermes/.venv/bin/python -m compileall -q . \
-    && /opt/hermes/.venv/bin/python -c 'import runtime_paths, social_video_workflow, extract_video_info, process_video, capture_remote'
+    && /opt/hermes/.venv/bin/python -c 'import runtime_paths, capture_errors, capture_platforms, social_video_workflow, extract_video_info, process_video, capture_remote'

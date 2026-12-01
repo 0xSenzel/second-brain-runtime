@@ -27,12 +27,10 @@ def write_json(path, value):
 
 
 def platform_for(url):
-    from extract_video_info import validate_social_url
-    from youtube_urls import is_youtube_host, parse_youtube_url
-    if is_youtube_host(urlsplit(url).hostname or ''):
-        parse_youtube_url(url)
-        return 'youtube'
-    return validate_social_url(url)['platform']
+    import capture_platforms
+    name = capture_platforms.detect(url)
+    capture_platforms.get(name).validate_url(url)
+    return name
 
 
 class Workflow:

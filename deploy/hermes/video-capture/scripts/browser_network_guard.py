@@ -6,24 +6,11 @@ import ipaddress
 import socket
 from urllib.parse import urljoin, urlsplit
 
-
-PLATFORM_ROOTS = {"douyin": "douyin.com", "tiktok": "tiktok.com"}
+import capture_platforms
 
 
 def validate_capture_entry_url(url: str, platform: str) -> None:
-    try:
-        parsed = urlsplit(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError("Malformed capture URL") from exc
-    root = PLATFORM_ROOTS[platform]
-    if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
-        raise ValueError("Capture URL must be HTTPS without embedded credentials")
-    if host != root and not host.endswith("." + root):
-        raise ValueError(f"Capture URL must use an allowlisted {platform} host")
-    if port not in (None, 443):
-        raise ValueError("Capture URL may not use a non-standard port")
+    capture_platforms.get(platform).validate_url(url)
 
 
 def is_public_request(url: str, resolved_ips: list[str] | None = None) -> bool:

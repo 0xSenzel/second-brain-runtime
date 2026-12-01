@@ -1,9 +1,7 @@
 """TikTok captures use the capture service job, never a local browser or a local job ID."""
 import hashlib
-import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -51,44 +49,84 @@ class TikTokServiceCaptureTests(unittest.TestCase):
         cache.start()
         self.addCleanup(cache.stop)
         (self.outdir.parent.parent / "scripts").mkdir()
-        (self.outdir.parent.parent / "scripts" / "capture-douyin.py").write_text("# client stub\n")
         os.environ.setdefault("VIDEO_CAPTURE_URL", "http://capture.invalid:8080")
 
-    def capture(self, result=None, job=None):
+    def capture(self, result=None, job=None, job_id=JOB):
         calls = []
 
-        def run(command, **kwargs):
-            calls.append(command)
-            return subprocess.CompletedProcess(command, 0, json.dumps(result or self.result), "")
+        def submit(client, url, platform=None):
+            calls.append(("submit", url, platform))
+            return {"id": JOB, "status": "queued"}
 
-        with patch.object(extractor.subprocess, "run", run), \
-                patch.object(capture_remote.CaptureClient, "get", lambda client, job_id: job or self.job):
-            return extractor._capture_social_url(URL, capture_job_id=JOB), calls
+        def wait(client, waited_id, request_url=None):
+            calls.append(("wait", waited_id, request_url))
+            return dict(result or self.result)
 
-    def test_tiktok_waits_on_the_saved_service_job(self):
+        with patch.object(capture_remote.CaptureClient, "submit", submit), \
+                patch.object(capture_remote.CaptureClient, "wait", wait), \
+                patch.object(capture_remote.CaptureClient, "get", lambda client, waited_id: job or self.job):
+            return extractor._capture_social_url(URL, capture_job_id=job_id), calls
+
+    def test_tiktok_waits_on_the_saved_service_job_in_process(self):
         capture, calls = self.capture()
-        self.assertEqual(Path(calls[0][0]).name, "capture-douyin.py")
-        self.assertEqual(calls[0][-2:], ["--wait", JOB])
+        self.assertEqual(calls, [("wait", JOB, URL)])
         self.assertEqual(capture["integrity"], {"status": "captured", "bytes": self.media.stat().st_size,
                                                 "sha256": self.digest})
         self.assertEqual(capture["media_source"]["download_host"], "v16-webapp-prime.tiktokcdn.com")
+        self.assertEqual(capture["capture_job"], JOB)
+
+    def test_tiktok_without_a_job_submits_then_waits(self):
+        _, calls = self.capture(job_id=None)
+        self.assertEqual(calls, [("submit", URL, "tiktok"), ("wait", JOB, URL)])
 
     def test_job_for_another_platform_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "does not belong"):
             self.capture(job={**self.job, "platform": "douyin"})
 
-    def test_unverified_media_host_is_rejected(self):
-        with self.assertRaisesRegex(RuntimeError, "first-party"):
-            self.capture(result={**self.result, "media_download_host": "cdn.example"})
+    def test_job_for_another_post_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "does not belong"):
+            self.capture(job={**self.job, "url": "https://www.tiktok.com/@x/video/1", "canonical_id": "1",
+                              "submitted_aliases": []})
+
+    def test_media_outside_the_job_directory_is_rejected(self):
+        stray = self.outdir / f"{POST}.mp4"
+        stray.write_bytes(self.media.read_bytes())
+        with self.assertRaisesRegex(RuntimeError, "job directory"):
+            self.capture(result={**self.result, "file": str(stray)})
 
     def test_media_changed_after_service_hash_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "changed"):
             self.capture(result={**self.result, "sha256": "0" * 64})
 
+    def test_missing_service_hash_is_rejected(self):
+        without = {key: value for key, value in self.result.items() if key != "sha256"}
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            self.capture(result=without)
+
+    def test_service_failure_is_reported_with_its_code(self):
+        failed = {"ok": False, "status": "failed", "error": "blocked", "error_code": "blocked_access"}
+        with self.assertRaisesRegex(RuntimeError, "blocked_access: blocked"):
+            self.capture(result=failed)
+
+    def test_tracking_interruption_stays_interruption(self):
+        def wait(client, waited_id, request_url=None):
+            raise capture_remote.CaptureTrackingInterrupted("lost")
+
+        with patch.object(capture_remote.CaptureClient, "wait", wait), \
+                self.assertRaises(capture_remote.CaptureTrackingInterrupted):
+            extractor._capture_social_url(URL, capture_job_id=JOB)
+
+    def test_carousel_result_is_not_a_video(self):
+        carousel = {key: value for key, value in self.result.items() if key != "file"}
+        with self.assertRaisesRegex(RuntimeError, "only videos"):
+            self.capture(result={**carousel, "kind": "note", "files": ["a"]})
+
     def test_no_local_browser_runner_remains(self):
         source = (SCRIPTS / "extract_video_info.py").read_text()
         self.assertNotIn("TIKTOK_CAPTURE_PYTHON", source)
         self.assertNotIn("_capture_tiktok_url", source)
+        self.assertNotIn("subprocess.run([str(script)", source)
+        self.assertNotIn("_verify_tiktok_capture(", source)
 
 
 if __name__ == "__main__":

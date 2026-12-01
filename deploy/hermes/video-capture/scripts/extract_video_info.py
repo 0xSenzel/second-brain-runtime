@@ -158,294 +158,139 @@ def _run(command: list[str], *, timeout: int = 600, env=None) -> subprocess.Comp
 
 
 def validate_social_url(url: str) -> dict[str, str]:
-    """Accept only HTTPS links hosted on the supported platform domains."""
-    try:
-        parsed = urlsplit(url)
-        host = (parsed.hostname or "").lower().rstrip(".")
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError("Malformed social-video URL") from exc
-    if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
-        raise ValueError("Social-video URLs must be HTTPS links without embedded credentials")
-    if port not in (None, 443):
-        raise ValueError("Non-standard ports are not allowed for social-video URLs")
-    platform = next((name for name, root in (("douyin", "douyin.com"), ("tiktok", "tiktok.com"))
-                     if host == root or host.endswith("." + root)), None)
-    if platform is None:
+    """Accept only HTTPS links hosted on the Douyin or TikTok domains."""
+    import capture_platforms
+
+    name = capture_platforms.detect(url)
+    if name == "youtube":
         raise ValueError("URL host is not an allowlisted Douyin or TikTok domain")
-    return {"platform": platform, "host": host}
+    capture_platforms.get(name).validate_url(url)
+    return {"platform": name, "host": (urlsplit(url).hostname or "").lower().rstrip(".")}
 
 
-def _post_id_from_url(url: str) -> str | None:
-    match = re.search(r"/(?:video|note|photo)/(\d+)(?:/|$)", urlsplit(url).path)
-    return match.group(1) if match else None
+def _job_belongs_to(job: dict[str, Any], job_id: str, url: str, platform) -> bool:
+    """True when the service job is this link's job: same platform and the same URL or post."""
+    if job.get("id") != job_id or job.get("platform") != platform.name:
+        return False
+    if job.get("url") == url:
+        return True
+    identity = platform.identity(url)
+    return str(job.get("canonical_id")) == identity or identity in job.get("submitted_aliases", [])
 
 
-def _verify_tiktok_capture(url: str, result: dict[str, Any], outdir: Path) -> dict[str, Any]:
-    """Bind a capture-service TikTok result to the requested post and first-party media."""
-    if (result.get("ok") is not True or result.get("status") != "complete"
-            or result.get("platform") != "tiktok" or result.get("kind") != "video"
-            or result.get("media_source_verified") is not True
-            or result.get("post_metadata_verified") is not True):
-        raise RuntimeError("TikTok capture failed verification")
-    post_id = str(result.get("post_id") or "")
-    requested_id = _post_id_from_url(url)
-    final_url = str(result.get("final_url") or "")
-    final_info = validate_social_url(final_url)
-    final_id = _post_id_from_url(final_url)
-    if (result.get("submitted_url") != url or final_info["platform"] != "tiktok"
-            or not post_id or final_id != post_id
-            or (requested_id and requested_id != post_id)):
-        raise RuntimeError("TikTok capture resolved to a different post than the requested URL")
+def _capture_through_service(url: str, platform_name: str, capture_job_id: str | None) -> dict[str, Any]:
+    """Submit (if needed) and wait for one capture-service job, then check what can change after capture.
 
-    metadata_source = result.get("post_metadata_source") or {}
-    metadata_host = str(metadata_source.get("host") or "").lower().rstrip(".")
-    metadata_path = str(metadata_source.get("path") or "")
-    metadata_id_match = re.search(
-        r"/(?:video|photo|embed)(?:/v2)?/(\d+)(?:/|$)", metadata_path
-    )
-    if (metadata_source.get("scheme") != "https"
-            or metadata_source.get("port") not in (None, 443)
-            or not (metadata_host == "tiktok.com" or metadata_host.endswith(".tiktok.com"))
-            or not metadata_id_match or metadata_id_match.group(1) != post_id):
-        raise RuntimeError("TikTok capture did not prove metadata came from the requested first-party post")
-    if result.get("source_verification") != "matched-tiktok-post-id-post-metadata-media-field":
-        raise RuntimeError("TikTok capture did not bind the media field to the matched post metadata")
-    if result.get("media_source_field") not in {"playAddr", "downloadAddr", "urls"}:
-        raise RuntimeError("TikTok capture did not identify a supported media field")
+    The service already proved provenance with ``capture_platforms.verify_result``. Here we
+    only check that the job is this link's job, and that the media file still sits in the
+    job directory with the size and SHA-256 the service recorded.
+    """
+    import capture_platforms
+    from capture_remote import CaptureClient, CaptureTrackingInterrupted
 
-    media_roots = ("tiktok.com", "tiktokcdn.com", "tiktokv.com")
-    media_host = str(result.get("media_source_host") or "").lower().rstrip(".")
-    download_host = str(result.get("media_download_host") or "").lower().rstrip(".")
-    def allowed_media_host(host: str) -> bool:
-        return any(host == root or host.endswith("." + root) for root in media_roots)
-    if (result.get("media_source_scheme") != "https"
-            or result.get("media_download_scheme") != "https"
-            or not allowed_media_host(media_host)
-            or not allowed_media_host(download_host)):
-        raise RuntimeError("TikTok capture did not prove an HTTPS first-party media source")
-
-    media_path = Path(str(result.get("file") or "")).expanduser().resolve()
+    platform = capture_platforms.get(platform_name)
+    base_url = os.environ.get("VIDEO_CAPTURE_URL")
+    if not base_url:
+        raise RuntimeError("VIDEO_CAPTURE_URL is not configured; start the separate capture service")
+    client = CaptureClient(base_url)
     try:
-        reported_bytes = int(result.get("bytes"))
-    except (TypeError, ValueError) as exc:
-        raise RuntimeError("TikTok capture returned an invalid media size") from exc
-    if (not media_path.is_relative_to(outdir) or not media_path.is_file()
-            or media_path.suffix.lower() != ".mp4" or media_path.stem != post_id
-            or media_path.stat().st_size <= 100_000
-            or media_path.stat().st_size != reported_bytes):
-        raise RuntimeError("TikTok capture returned missing media or an invalid path, size, or post filename")
-    with media_path.open("rb") as media_file:
-        sha256 = hashlib.file_digest(media_file, "sha256").hexdigest()
-    service_hash = result.get("sha256") or (result.get("integrity") or {}).get("sha256")
-    if service_hash and service_hash != sha256:
-        raise RuntimeError("TikTok media changed after the capture service verified it")
-    result["file"] = str(media_path)
-    result["integrity"] = {"status": "captured", "bytes": reported_bytes, "sha256": sha256}
-    result["media_source"] = {
-        "metadata_host": metadata_host,
-        "metadata_path": metadata_path,
-        "field": result["media_source_field"],
-        "scheme": result["media_source_scheme"],
-        "host": media_host,
-        "download_scheme": result["media_download_scheme"],
-        "download_host": download_host,
-    }
-    return result
+        job_id = capture_job_id or client.submit(url, platform=platform_name)["id"]
+        result = client.wait(job_id, request_url=url)
+    except CaptureTrackingInterrupted:
+        raise
+    except RuntimeError as exc:
+        if getattr(exc, "code", None) == "tracking_interrupted" or "still running" in str(exc):
+            raise CaptureTrackingInterrupted(str(exc)) from exc
+        raise
 
+    label = "YouTube capture" if platform_name == "youtube" else "Capture"
+    if result.get("ok") is not True or result.get("status") != "complete":
+        detail = str(result.get("error") or "capture failed").strip()[-2000:]
+        code = result.get("error_code")
+        raise RuntimeError(f"{label} {code}: {detail}" if code else detail)
+    if not result.get("file"):
+        raise RuntimeError(f"{label} returned no single video file; only videos are processed here")
 
-def _capture_social_url(url: str, *, capture_job_id: str | None = None) -> dict[str, Any]:
-    platform = validate_social_url(url)["platform"]
-    # Douyin and TikTok share the private capture service; capture-douyin.py is its client.
-    script = BASE / "capture-douyin.py"
-    if not script.is_file():
-        raise RuntimeError(f"capture script not found: {script}")
+    job = client.get(job_id)
+    if not _job_belongs_to(job, job_id, url, platform):
+        raise RuntimeError("Saved capture job does not belong to the submitted URL")
+    if result.get("platform") != platform_name:
+        raise RuntimeError("Capture job platform does not match the submitted URL")
+    if job.get("url") != url:
+        result = {**result, "capture_reused": True, "requested_url": url}
+
     outdir = MEDIA_CACHE.resolve()
     outdir.mkdir(parents=True, exist_ok=True)
+    path = Path(str(result["file"])).expanduser().resolve()
     try:
-        proc = subprocess.run(
-            [str(script), url, str(outdir), *(["--wait", capture_job_id] if capture_job_id else [])], check=False, capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=3720,
-            stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired as exc:
-        from capture_remote import CaptureTrackingInterrupted
-        raise CaptureTrackingInterrupted("Capture client deadline interrupted tracking; reconnect with its saved job ID") from exc
-    try:
-        result = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        detail = (proc.stderr or proc.stdout or "").strip()[-2000:]
-        raise RuntimeError(f"Capture returned invalid JSON: {detail}") from exc
-    if result.get("error_code") == "tracking_interrupted":
-        from capture_remote import CaptureTrackingInterrupted
-        raise CaptureTrackingInterrupted(result.get("error") or "capture tracking interrupted")
-    if (proc.returncode != 0 or not result.get("ok") or not result.get("file")
-            or result.get("status") != "complete"
-            or result.get("media_source_verified") is not True):
-        detail = result.get("error") or result.get("description") or proc.stderr or "video capture failed"
-        raise RuntimeError(str(detail).strip()[-2000:])
-    if capture_job_id:
-        from capture_remote import CaptureClient
-        job = CaptureClient(os.environ["VIDEO_CAPTURE_URL"]).get(capture_job_id)
-        alias = "alias:" + (urlsplit(url).hostname or "").lower().rstrip(".") + urlsplit(url).path
-        if urlsplit(url).query:
-            alias += "?" + urlsplit(url).query
-        requested_id = _post_id_from_url(url)
-        same_post = requested_id and str(job.get("canonical_id")) == requested_id and job.get("platform") == platform
-        if job.get("platform") != platform or (
-                job.get("url") != url and alias not in job.get("submitted_aliases", []) and not same_post):
-            raise RuntimeError("Saved capture job does not belong to the submitted URL")
-        if job.get("url") != url:
-            result.update(capture_reused=True, requested_url=url)
-    if platform == "tiktok":
-        if result.get("capture_reused") is True:
-            result["capture_original_submitted_url"] = result.get("submitted_url")
-            result["submitted_url"] = url
-        return _verify_tiktok_capture(url, result, outdir)
-    metadata_source = result.get("post_metadata_source") or {}
-    metadata_host = str(metadata_source.get("host") or "").lower().rstrip(".")
-    if (metadata_source.get("scheme") != "https"
-            or metadata_source.get("port") not in (None, 443)
-            or metadata_source.get("path") != "/aweme/v1/web/aweme/detail"
-            or not (metadata_host == "douyin.com" or metadata_host.endswith(".douyin.com")
-                    or metadata_host == "iesdouyin.com" or metadata_host.endswith(".iesdouyin.com"))):
-        raise RuntimeError("Capture did not prove its metadata came from Douyin's aweme/detail endpoint")
-    if result.get("source_verification") != "matched-aweme-detail-media-full-decode":
-        raise RuntimeError("Capture did not verify the downloaded video against matched post metadata")
-    if result.get("media_source_field") not in {"play_addr_h264", "play_addr", "download_addr"}:
-        raise RuntimeError("Capture did not identify a supported media field from the matched post metadata")
-    if (result.get("media_source_scheme") != "https"
-            or result.get("media_download_scheme") != "https"
-            or not result.get("media_source_host")
-            or not result.get("media_download_host")):
-        raise RuntimeError("Capture did not prove the media came from an HTTPS source")
-    final_url = str(result.get("final_url") or "")
-    validate_social_url(final_url)
-    requested_id = _post_id_from_url(url)
-    final_id = _post_id_from_url(final_url)
-    captured_id = str(result.get("post_id") or final_id or "")
-    if not final_id or not captured_id or final_id != captured_id:
-        raise RuntimeError("Capture page URL and reported post ID do not match")
-    if requested_id and requested_id != captured_id:
-        raise RuntimeError("Capture resolved to a different post than the requested URL")
-    if result.get("capture_reused") is True:
-        if result.get("requested_url") != url:
-            raise RuntimeError("Capture reuse did not match the submitted Douyin link")
-        result["capture_original_submitted_url"] = result.get("submitted_url")
-        result["submitted_url"] = url
-    media_path = Path(str(result["file"])).expanduser().resolve()
-    if not media_path.is_relative_to(outdir) or media_path.suffix.lower() not in VIDEO_EXTENSIONS:
-        raise RuntimeError("Capture returned a media path outside the video scratch directory or an unsupported format")
-    if media_path.stem != captured_id:
-        raise RuntimeError("Captured media filename does not match the page post ID")
-    result["file"] = str(media_path)
-    result["media_source"] = {
-        "metadata_host": metadata_host,
-        "metadata_path": metadata_source["path"],
+        reported_bytes = int(result["bytes"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("Capture returned an invalid media size") from exc
+    if (not path.is_relative_to(outdir / job_id) or not path.is_file()
+            or path.suffix.lower() not in VIDEO_EXTENSIONS):
+        raise RuntimeError("Capture returned missing media or a path outside its job directory")
+    recorded = str(result.get("sha256") or (result.get("integrity") or {}).get("sha256") or "").lower()
+    with path.open("rb") as media_file:
+        digest = hashlib.file_digest(media_file, "sha256").hexdigest()
+    if path.stat().st_size != reported_bytes or digest != recorded:
+        raise RuntimeError("Captured media changed after the capture service verified it")
+    return {**result, "file": str(path), "bytes": reported_bytes, "sha256": digest,
+            "capture_job": result.get("capture_job") or job_id}
+
+
+def _media_source(result: dict[str, Any]) -> dict[str, Any]:
+    metadata = result.get("post_metadata_source") or {}
+    return {
+        "metadata_host": str(metadata.get("host") or "").lower().rstrip("."),
+        "metadata_path": str(metadata.get("path") or ""),
         "field": result.get("media_source_field"),
         "scheme": result.get("media_source_scheme"),
         "host": result.get("media_source_host"),
         "download_scheme": result.get("media_download_scheme"),
         "download_host": result.get("media_download_host"),
     }
+
+
+def _capture_social_url(url: str, *, capture_job_id: str | None = None) -> dict[str, Any]:
+    """Capture one Douyin or TikTok video through the private service."""
+    platform = validate_social_url(url)["platform"]
+    result = _capture_through_service(url, platform, capture_job_id)
+    if result.get("kind") != "video":
+        raise RuntimeError("Capture did not return a single video")
+    if result.get("capture_reused") is True:
+        result["capture_original_submitted_url"] = result.get("submitted_url")
+        result["submitted_url"] = url
+    digest = result["sha256"]
+    if platform == "tiktok":
+        # Downstream decode checks read this exact shape; see _verify_tiktok_capture_integrity.
+        result["integrity"] = {"status": "captured", "bytes": result["bytes"], "sha256": digest}
+    else:
+        result["integrity"] = {**(result.get("integrity") or {}), "sha256": digest}
+    result["media_source"] = _media_source(result)
     return result
 
 
 def _capture_youtube_url(url: str, *, capture_job_id: str | None = None) -> dict[str, Any]:
-    """Capture one verified YouTube video through the private service client."""
-    from youtube_urls import MAX_MEDIA_BYTES, parse_youtube_url
+    """Capture one YouTube video through the private service."""
+    import capture_platforms
 
-    requested = parse_youtube_url(url)
-    script = BASE / "capture-youtube.py"
-    if not script.is_file():
-        raise RuntimeError(f"YouTube capture client not found: {script}")
-    outdir = MEDIA_CACHE.resolve()
-    outdir.mkdir(parents=True, exist_ok=True)
-    try:
-        proc = subprocess.run(
-            [str(script), url, str(outdir), *(["--wait", capture_job_id] if capture_job_id else [])], check=False, capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=3720,
-            stdin=subprocess.DEVNULL,
-        )
-    except subprocess.TimeoutExpired as exc:
-        from capture_remote import CaptureTrackingInterrupted
-        raise CaptureTrackingInterrupted("YouTube capture is still running; reconnect with its capture job ID") from exc
-    try:
-        result = json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
-        detail = (proc.stderr or proc.stdout or "").strip()[-2000:]
-        raise RuntimeError(f"YouTube capture returned invalid JSON: {detail}") from exc
-    if result.get("error_code") == "tracking_interrupted":
-        from capture_remote import CaptureTrackingInterrupted
-        raise CaptureTrackingInterrupted(result.get("error") or "capture tracking interrupted")
-    if (proc.returncode != 0 or result.get("ok") is not True
-            or result.get("status") != "complete"):
-        detail = result.get("error") or "YouTube capture failed"
-        code = result.get("error_code")
-        raise RuntimeError(f"YouTube capture {code}: {detail}" if code else str(detail))
-
-    if capture_job_id:
-        from capture_remote import CaptureClient
-        job = CaptureClient(os.environ["VIDEO_CAPTURE_URL"]).get(capture_job_id)
-        alias = "alias:" + (urlsplit(url).hostname or "").lower().rstrip(".") + urlsplit(url).path
-        if urlsplit(url).query:
-            alias += "?" + urlsplit(url).query
-        same_post = (job.get("platform") == "youtube"
-                     and str(job.get("canonical_id")) == requested["video_id"])
-        if job.get("url") != url and not same_post:
-            raise RuntimeError("Saved capture job does not belong to the submitted URL")
-        if job.get("url") != url:
-            result.update(capture_reused=True, requested_url=url)
-    video_id = str(result.get("video_id") or "")
-    canonical = parse_youtube_url(str(result.get("canonical_url") or ""))
-    integrity = result.get("integrity") or {}
-    request_matches = result.get("submitted_url") == url or (
-        result.get("capture_reused") is True and result.get("requested_url") == url
-    )
-    if (result.get("platform") != "youtube" or result.get("kind") != "video"
-            or not request_matches or video_id != requested["video_id"]
-            or canonical["video_id"] != video_id
-            or canonical["canonical_url"] != result.get("canonical_url")
-            or result.get("availability") != "public"
-            or result.get("media_source_verified") is not True
-            or result.get("post_metadata_verified") is not True
-            or result.get("source_verification") != "matched-youtube-video-id-duration-full-audio-video-decode"
-            or integrity.get("requested_video_id") != video_id
-            or integrity.get("extracted_video_id") != video_id
-            or integrity.get("video_id_matches") is not True
-            or integrity.get("full_audio_video_decode") is not True
-            or integrity.get("has_audio") is not True
-            or integrity.get("has_video") is not True
-            or integrity.get("duration_matches_metadata") is not True):
-        raise RuntimeError("YouTube capture did not verify the requested public video and full audio/video decode")
-    try:
-        duration = float(result["duration_s"])
-        media_duration = float(result["media_duration_s"])
-        size = int(result["bytes"])
-        height = int(result["height"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise RuntimeError("YouTube capture returned invalid media evidence") from exc
-    if (not math.isfinite(duration) or not math.isfinite(media_duration)
-            or duration <= 0 or media_duration <= 0
-            or abs(duration - media_duration) > max(1.0, duration * 0.01)
-            or not 1 <= height <= 1080 or not 0 < size <= MAX_MEDIA_BYTES):
-        raise RuntimeError("YouTube capture duration, height, or size did not meet the verified media limits")
-    media_path = Path(str(result.get("file") or "")).expanduser().resolve()
-    if (not media_path.is_relative_to(outdir) or not media_path.is_file()
-            or media_path.suffix.lower() not in VIDEO_EXTENSIONS
-            or media_path.stem != video_id or media_path.stat().st_size != size):
-        raise RuntimeError("YouTube capture returned missing media or a path outside the shared video directory")
+    capture_platforms.get("youtube").validate_url(url)
+    result = _capture_through_service(url, "youtube", capture_job_id)
+    if result.get("kind") != "video":
+        raise RuntimeError("YouTube capture did not return a single video")
+    duration = float(result["duration_s"])
     return {
-        "platform": "youtube", "kind": "video", "file": str(media_path),
+        "platform": "youtube", "kind": "video", "file": result["file"],
         "url": result["canonical_url"], "final_url": result["canonical_url"],
         "submitted_url": url, "capture_original_submitted_url": result.get("submitted_url"),
-        "video_id": video_id,
+        "video_id": str(result["video_id"]),
         "title": result.get("title"), "creator": result.get("creator"),
         "duration_ms": round(duration * 1000), "duration_s": duration,
         "media_source_verified": True, "post_metadata_verified": True,
         "source_verification": result["source_verification"],
-        "integrity": integrity, "capture_job": result.get("capture_job"),
-        "availability": "public", "sha256": result.get("sha256"),
+        "integrity": {**(result.get("integrity") or {}), "sha256": result["sha256"]},
+        "capture_job": result.get("capture_job"),
+        "availability": "public", "sha256": result["sha256"],
     }
 
 

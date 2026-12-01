@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import hashlib
 import inspect
-import math
 import os
 import re
 import shutil
@@ -18,8 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from browser_network_guard import validate_capture_entry_url
-from youtube_urls import MAX_MEDIA_BYTES, YouTubeUrlError, is_youtube_host, parse_youtube_url
+import capture_platforms
+from youtube_urls import MAX_MEDIA_BYTES, parse_youtube_url
 
 MEDIA_ROOT = Path("/opt/data/cache/videos")
 STATE_ROOT = Path("/var/lib/capture")
@@ -48,187 +47,34 @@ def _sha256(path):
 
 
 def _canonical_identity(url, platform):
-    if platform == "youtube":
-        return parse_youtube_url(url)["video_id"]
-    match = re.search(r"/(?:video|note|photo)/(\d+)(?:/|$)", urlsplit(url).path)
-    if match:
-        return match.group(1)
-    # A short link has no post ID until the collector follows its validated
-    # redirect. Keep its normalized submitted-link alias until then.
-    parsed = urlsplit(url)
-    query = f"?{parsed.query}" if parsed.query else ""
-    return "alias:" + (parsed.hostname or "").lower().rstrip(".") + parsed.path + query
+    return capture_platforms.get(platform).identity(url)
 
 
-TIKTOK_MEDIA_ROOTS = ("tiktok.com", "tiktokcdn.com", "tiktokv.com")
-WORKERS = {"youtube": "capture_youtube.py", "douyin": "capture-douyin.py", "tiktok": "capture-post.py"}
-
-
-def _host_under(host, roots):
-    host = str(host or "").lower().rstrip(".")
-    return any(host == root or host.endswith("." + root) for root in roots)
+TIKTOK_MEDIA_ROOTS = capture_platforms.get("tiktok").media_roots
+WORKERS = {name: platform.worker for name, platform in capture_platforms.PLATFORMS.items()}
+_host_under = capture_platforms.host_under
 
 
 def validate_capture_url(url):
-    parsed = urlsplit(url)
-    if is_youtube_host(parsed.hostname):
-        parse_youtube_url(url)
-        return "youtube"
-    if _host_under(parsed.hostname, ("tiktok.com",)):
-        validate_capture_entry_url(url, "tiktok")
-        return "tiktok"
-    validate_capture_entry_url(url, "douyin")
-    return "douyin"
-
-
-def validate_youtube_result(result, outdir, requested_url):
-    requested_url = requested_url or result.get("submitted_url", "")
-    requested = parse_youtube_url(requested_url)
-    canonical = parse_youtube_url(result.get("canonical_url", ""))
-    video_id = str(result.get("video_id") or "")
-    if (result.get("platform") != "youtube" or result.get("submitted_url") != requested_url
-            or requested["video_id"] != video_id or canonical["video_id"] != video_id
-            or canonical["canonical_url"] != result.get("canonical_url")):
-        raise ValueError("capture and requested YouTube video IDs do not match")
-    if (result.get("availability") != "public" or result.get("media_source_verified") is not True
-            or result.get("post_metadata_verified") is not True
-            or result.get("source_verification") != "matched-youtube-video-id-duration-full-audio-video-decode"):
-        raise ValueError("capture did not verify public YouTube metadata and media")
-    integrity = result.get("integrity") or {}
-    if (integrity.get("requested_video_id") != video_id
-            or integrity.get("extracted_video_id") != video_id
-            or integrity.get("video_id_matches") is not True
-            or integrity.get("full_audio_video_decode") is not True
-            or integrity.get("has_audio") is not True
-            or integrity.get("has_video") is not True
-            or integrity.get("duration_matches_metadata") is not True):
-        raise ValueError("YouTube capture did not verify identity, audio, video, and full decode")
-    try:
-        metadata_duration = float(result["duration_s"])
-        media_duration = float(result["media_duration_s"])
-        height = int(result["height"])
-        size = int(result["bytes"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("YouTube capture returned invalid media evidence") from exc
-    if (not all(math.isfinite(value) and value > 0 for value in (metadata_duration, media_duration))
-            or abs(metadata_duration - media_duration) > max(1.0, metadata_duration * 0.01)):
-        raise ValueError("YouTube media duration does not match its metadata")
-    if not 1 <= height <= 1080 or not 0 < size <= YOUTUBE_MEDIA_LIMIT:
-        raise ValueError("YouTube media exceeds the height or size limit")
-    path = Path(str(result.get("file", ""))).resolve()
-    if (not path.is_relative_to(Path(outdir).resolve()) or not path.is_file()
-            or path.stem != video_id or path.stat().st_size != size):
-        raise ValueError("YouTube media is missing or does not match its report")
-
-
-def validate_tiktok_result(result, outdir, requested_url):
-    """Bind a TikTok video to the requested post, its first-party metadata, and HTTPS media."""
-    if result.get("kind", "video") != "video":
-        raise ValueError("TikTok capture supports single videos only")
-    if (result.get("platform") != "tiktok" or result.get("submitted_url") != requested_url
-            or result.get("media_source_verified") is not True
-            or result.get("post_metadata_verified") is not True
-            or result.get("source_verification") != "matched-tiktok-post-id-post-metadata-media-field"
-            or result.get("media_source_field") not in {"playAddr", "downloadAddr", "urls"}):
-        raise ValueError("capture did not verify TikTok post metadata and media field")
-    post_id = str(result.get("post_id") or "")
-    final_url = str(result.get("final_url") or "")
-    validate_capture_entry_url(final_url, "tiktok")
-    final = re.search(r"/(?:video|photo)/(\d+)(?:/|$)", urlsplit(final_url).path)
-    requested = re.search(r"/(?:video|photo)/(\d+)(?:/|$)", urlsplit(requested_url).path)
-    if not post_id or not final or final.group(1) != post_id or (requested and requested.group(1) != post_id):
-        raise ValueError("capture page and metadata post IDs do not match")
-    source = result.get("post_metadata_source") or {}
-    source_id = re.search(r"/(?:video|photo|embed)(?:/v2)?/(\d+)(?:/|$)", str(source.get("path") or ""))
-    if (source.get("scheme") != "https" or source.get("port") not in (None, 443)
-            or not _host_under(source.get("host"), ("tiktok.com",))
-            or not source_id or source_id.group(1) != post_id):
-        raise ValueError("capture metadata did not come from the requested TikTok post")
-    if (result.get("media_source_scheme") != "https" or result.get("media_download_scheme") != "https"
-            or not _host_under(result.get("media_source_host"), TIKTOK_MEDIA_ROOTS)
-            or not _host_under(result.get("media_download_host"), TIKTOK_MEDIA_ROOTS)):
-        raise ValueError("capture did not prove an HTTPS first-party TikTok media source")
-    path = Path(str(result.get("file") or "")).resolve()
-    try:
-        size = int(result["bytes"])
-    except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError("TikTok capture returned an invalid media size") from exc
-    if (not path.is_relative_to(Path(outdir).resolve()) or not path.is_file()
-            or path.stem != post_id or size <= 100_000 or path.stat().st_size != size):
-        raise ValueError("TikTok media is missing or does not match its report")
+    platform = capture_platforms.detect(url)
+    capture_platforms.get(platform).validate_url(url)
+    return platform
 
 
 def validate_result(result, outdir, requested_url=None):
-    """Reject incomplete provenance and media outside this capture's directory."""
-    if result.get("ok") is not True or result.get("status") != "complete":
-        return
-    if result.get("platform") == "youtube":
-        validate_youtube_result(result, outdir, requested_url)
-        return
-    if result.get("platform") == "tiktok":
-        validate_tiktok_result(result, outdir, requested_url or result.get("submitted_url", ""))
-        return
-    if result.get("media_source_verified") is not True or result.get("post_metadata_verified") is not True:
-        raise ValueError("capture did not verify matched post metadata")
-    post_id = str(result.get("post_id", ""))
-    final_url = result.get("final_url", "")
-    validate_capture_entry_url(final_url, "douyin")
-    match = re.search(r"/(?:video|note|photo)/(\d+)(?:/|$)", urlsplit(final_url).path)
-    if not match or match.group(1) != post_id:
-        raise ValueError("capture page and metadata post IDs do not match")
-    source = result.get("post_metadata_source") or {}
-    host = str(source.get("host") or "").lower().rstrip(".")
-    if (source.get("scheme") != "https" or source.get("port") != 443
-            or source.get("path") != "/aweme/v1/web/aweme/detail"
-            or not (host == "douyin.com" or host.endswith(".douyin.com")
-                    or host == "iesdouyin.com" or host.endswith(".iesdouyin.com"))):
-        raise ValueError("capture metadata did not come from Douyin's HTTPS detail endpoint")
-    files = [result["file"]] if result.get("file") else result.get("files", [])
-    if not files:
-        raise ValueError("capture returned no media")
-    for filename in files:
-        path = Path(filename).resolve()
-        if not path.is_relative_to(outdir.resolve()) or not path.is_file():
-            raise ValueError("captured media is missing or outside its job directory")
-    if result.get("kind") == "video":
-        integrity = result.get("integrity") or {}
-        if (result.get("source_verification") != "matched-aweme-detail-media-full-decode"
-                or result.get("media_source_field") not in {"play_addr_h264", "play_addr", "download_addr"}
-                or result.get("media_source_scheme") != "https" or result.get("media_download_scheme") != "https"
-                or not result.get("media_source_host") or not result.get("media_download_host")
-                or integrity.get("full_decode") is not True
-                or integrity.get("duration_matches_post_metadata") is not True):
-            raise ValueError("capture did not verify full video integrity and HTTPS media provenance")
-        expected = float(result["duration_ms"]) / 1000
-        actual = float(result["media_duration_s"])
-        if not all(math.isfinite(v) and v > 0 for v in (expected, actual)):
-            raise ValueError("capture returned an invalid video duration")
-        if abs(expected - actual) > max(1.0, expected * 0.01):
-            raise ValueError("video duration does not match post metadata")
-        if Path(result["file"]).stem != post_id or Path(result["file"]).stat().st_size != result["bytes"]:
-            raise ValueError("captured video identity or size does not match its report")
-    elif result.get("kind") == "note":
-        if (result.get("source_verification") != "matched-post-image-metadata"
-                or result.get("expected_count_known") is not True
-                or result.get("expected_count") != len(files)
-                or result.get("missing_slides")):
-            raise ValueError("capture did not verify all post images")
-    else:
-        raise ValueError("capture returned an unsupported media kind")
+    """Verify a collector report once, with the shared platform rules."""
+    capture_platforms.verify_result(result, outdir, requested_url)
+
+
+validate_youtube_result = validate_tiktok_result = validate_result
 
 
 def run_capture(url, outdir, progress_path, cancel_event=None):
     try:
         platform = validate_capture_url(url)
-    except (ValueError, YouTubeUrlError):
-        host = ""
-        try:
-            host = urlsplit(url).hostname or ""
-        except ValueError:
-            pass
-        platform = ("youtube" if is_youtube_host(host) else
-                    "tiktok" if _host_under(host, ("tiktok.com",)) else "douyin")
-    worker = WORKERS[platform]
+    except ValueError:
+        platform = capture_platforms.detect(url, default="douyin")
+    worker = capture_platforms.get(platform).worker
     command = [sys.executable, str(Path(__file__).with_name(worker)), url, str(outdir)]
     process = None
 
