@@ -65,6 +65,17 @@ class CarouselCollectorTests(unittest.TestCase):
         self.assertEqual([s["download_host"] for s in result["slides"]], ["p16-sign.tiktokcdn-us.com"] * 2)
         capture_platforms.verify_result(result, directory, URL)
 
+    def test_carousel_record_lists_every_slide_with_its_hash(self):
+        import hashlib
+        result, directory = self.run_capture([SLIDE.format(1), SLIDE.format(2)], [self.image(), self.image()])
+        hashes = {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in result["files"]}
+        job = {"id": "a" * 32, "url": URL, "platform": "tiktok"}
+        record = capture_platforms.get("tiktok").record(job, {**result, "platform": "tiktok"}, hashes)
+        self.assertEqual((record["kind"], record["canonical_id"]), ("carousel", "222"))
+        self.assertEqual([a["index"] for a in record["assets"]], [0, 1])
+        self.assertTrue(all(a["media_type"] == "image" and a["sha256"] for a in record["assets"]))
+        self.assertEqual(record["provenance"]["media"][1]["download_host"], "p16-sign.tiktokcdn-us.com")
+
     def test_partial_carousel_is_not_verified_as_complete(self):
         result, directory = self.run_capture([SLIDE.format(1), SLIDE.format(2)],
                                              [self.image(), types.SimpleNamespace(ok=False)])

@@ -21,7 +21,7 @@ import capture_platforms
 from capture_classify import classify_exception, result_failure, stored_failure_code
 from capture_errors import CaptureError
 from capture_index import JobIndex
-from youtube_urls import MAX_MEDIA_BYTES, parse_youtube_url
+from youtube_urls import MAX_MEDIA_BYTES
 
 MEDIA_ROOT = Path("/opt/data/cache/videos")
 STATE_ROOT = Path("/var/lib/capture")
@@ -284,6 +284,10 @@ class CaptureJobs:
                         job["progress"] = event
                         break
             self._backfill_checksum(job)
+            if not job.get("record"):
+                record = capture_platforms.record_for(job)
+                if record:
+                    job["record"] = record  # built on read for a job saved before records
             # Records saved before error codes existed still report a code.
             code = stored_failure_code(job)
             if code and not job.get("error_code"):
@@ -545,26 +549,19 @@ class CaptureJobs:
                 result = self.runner(job["url"], outdir, progress)
             stamp_result(result, job)
             validate_result(result, outdir, job["url"], job["platform"])
-            if job.get("platform") == "youtube":
-                requested = parse_youtube_url(job["url"])
-                if result.get("ok") is True and requested["video_id"] != str(result.get("video_id")):
-                    raise ValueError("capture returned a different YouTube video than requested")
-            else:
-                requested = re.search(r"/(?:video|note|photo)/(\d+)(?:/|$)", urlsplit(job["url"]).path)
-                if result.get("ok") is True and requested and requested.group(1) != str(result.get("post_id")):
-                    raise ValueError("capture returned a different post from the requested URL")
             if result.get("ok") is True:
-                file_value = result.get("file")
-                if file_value:
-                    result["sha256"] = _sha256(Path(file_value))
+                files = [result["file"]] if result.get("file") else list(result.get("files") or [])
+                hashes = {str(path): _sha256(Path(path)) for path in files}
+                if result.get("file"):
+                    result["sha256"] = hashes[str(result["file"])]
                     result.setdefault("integrity", {})["sha256"] = result["sha256"]
                 result["capture_job"] = job["id"]
-                if job.get("platform") in {"douyin", "tiktok"}:
-                    job["canonical_id"] = str(result.get("post_id"))
-                    alias = _canonical_identity(job["url"], job["platform"])
-                    job.setdefault("submitted_aliases", [])
-                    if alias.startswith("alias:") and alias not in job["submitted_aliases"]:
-                        job["submitted_aliases"].append(alias)
+                job["record"] = capture_platforms.get(job["platform"]).record(job, result, hashes)
+                job["canonical_id"] = job["record"]["canonical_id"]
+                alias = _canonical_identity(job["url"], job["platform"])
+                job.setdefault("submitted_aliases", [])
+                if alias.startswith("alias:") and alias not in job["submitted_aliases"]:
+                    job["submitted_aliases"].append(alias)
             cancelled = cancel_event.is_set() or result.get("status") == "cancelled"
             job.update(result=result, status="cancelled" if cancelled else "complete" if result.get("ok") is True else "failed")
             if job["status"] != "complete":

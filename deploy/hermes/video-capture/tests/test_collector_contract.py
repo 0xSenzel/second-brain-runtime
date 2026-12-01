@@ -79,6 +79,33 @@ class DouyinContractTests(unittest.TestCase):
             captured = extractor._capture_through_service(URL, "douyin", job["id"])
         self.assertEqual((captured["platform"], captured["post_id"]), ("douyin", "7700306112087723314"))
 
+    def test_the_service_stores_a_capture_record(self):
+        job = self.finish(collector())
+        record = job["record"]
+        self.assertEqual((record["schema"], record["platform"], record["kind"]), (1, "douyin", "video"))
+        self.assertEqual((record["capture_job"], record["submitted_url"]), (job["id"], URL))
+        self.assertEqual(record["canonical_id"], "7700306112087723314")
+        self.assertEqual(len(record["assets"]), 1)
+        asset = record["assets"][0]
+        self.assertEqual((asset["media_type"], asset["bytes"]), ("video", 200_000))
+        self.assertEqual(asset["sha256"], job["result"]["sha256"])
+        self.assertEqual(record["metadata"]["duration_s"], 10.0)
+        self.assertTrue(record["integrity"]["full_decode"])
+
+    def test_a_job_saved_before_records_gets_one_on_read(self):
+        job = self.finish(collector())
+        jobs = service.CaptureJobs(self.state, self.media, runner=collector())
+        stored = json.loads((self.state / "jobs" / job["id"] / "job.json").read_text())
+        stored.pop("record")
+        jobs.save(stored)
+        self.assertEqual(jobs.get(job["id"])["record"]["assets"][0]["sha256"], job["result"]["sha256"])
+
+    def test_a_different_post_than_requested_fails_verification(self):
+        # Must fail: the platform verifier binds the result to the requested post ID.
+        other = "https://www.douyin.com/video/1111111111111111111"
+        job = self.finish(collector({"post_id": "1111111111111111111", "final_url": other}))
+        self.assertEqual((job["status"], job["error_code"]), ("failed", "verification_failed"))
+
     def test_a_result_that_claims_another_platform_fails_verification(self):
         # Must fail: the job's platform decides the verifier, not the collector's claim.
         job = self.finish(collector({"platform": "tiktok"}))
