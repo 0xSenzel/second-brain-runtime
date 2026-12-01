@@ -479,9 +479,10 @@ class YouTubeServiceTests(unittest.TestCase):
         )
         job = jobs.submit(f"https://youtu.be/{VIDEO_ID}")
         self.assertEqual(job["platform"], "youtube")
-        for _ in range(100):
+        for _ in range(1000):
             result = jobs.get(job["id"])
-            if result["status"] != "running":
+            # The worker thread may not have picked the job up yet ("queued").
+            if result["status"] not in {"queued", "running"}:
                 break
             time.sleep(0.01)
         self.assertEqual(result["status"], "failed")

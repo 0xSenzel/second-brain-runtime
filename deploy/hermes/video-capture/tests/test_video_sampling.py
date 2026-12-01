@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from image_guard import require_hermes_image
+require_hermes_image(__name__)
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/sample_video_frames.py"

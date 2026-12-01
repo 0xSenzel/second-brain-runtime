@@ -90,7 +90,7 @@ class CaptureServiceTests(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join(2)
-        for _ in range(100):
+        for _ in range(1000):
             if active:
                 break
             time.sleep(0.01)
@@ -302,6 +302,11 @@ class CaptureServiceTests(unittest.TestCase):
         client = self.client.CaptureClient(f"http://127.0.0.1:{server.server_port}")
         job = client.submit(URL)
         self.wait(jobs, job["id"])
+        # The job is saved before the worker loop re-checks its queue and clears
+        # worker_running, so join the worker instead of racing that final step.
+        for worker in [t for t in threading.enumerate() if t.name == "capture-queue"]:
+            worker.join(timeout=10)
+            self.assertFalse(worker.is_alive(), "capture worker did not exit")
         self.assertEqual(client.get(job["id"])["result"]["error"], "test failure")
         health = client.request("GET", "/health")
         self.assertEqual(health["status"], "ready")

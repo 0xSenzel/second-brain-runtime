@@ -6,10 +6,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import capture_remote
 import extract_video_info as extractor
 from social_video_workflow import Runtime, Workflow
+from image_guard import require_hermes_image
+require_hermes_image(__name__)
 
 
 class CaptureDeadlineTests(unittest.TestCase):

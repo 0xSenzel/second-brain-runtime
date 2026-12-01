@@ -3,8 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from social_video_workflow import Workflow
+from image_guard import require_hermes_image
+require_hermes_image(__name__)
 
 
 class Backend:
