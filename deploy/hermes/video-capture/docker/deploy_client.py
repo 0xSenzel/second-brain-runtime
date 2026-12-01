@@ -14,7 +14,9 @@ def run(*args):
 def main():
     target = run("docker", "exec", "--user", "hermes", "hermes", "mktemp", "-d", "/tmp/video-capture-release.XXXXXX")
     files = [
-        "scripts/capture_remote.py", "scripts/capture-youtube.py", "scripts/youtube_urls.py",
+        "scripts/capture_remote.py", "scripts/capture.py", "scripts/capture-client-douyin.py",
+        "scripts/capture-youtube.py", "scripts/capture_platforms.py", "scripts/capture_errors.py",
+        "scripts/youtube_urls.py",
         "scripts/extract_video_info.py", "scripts/process_video.py",
         "scripts/sample_video_frames.py", "scripts/review_boundary.py", "docker/install_client.py",
         "skills/personal/short-video-capture/SKILL.md",

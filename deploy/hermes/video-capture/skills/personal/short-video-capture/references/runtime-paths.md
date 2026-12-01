@@ -7,6 +7,7 @@ happens to hold this skill. Verify each executable before invoking it.
 | --- | --- | --- |
 | Python interpreter | `/opt/hermes/.venv/bin/python` | Configured Python with Playwright installed |
 | Capture scripts | `/opt/data/scripts/` | `~/.hermes/scripts/` |
+| Capture client | `/opt/data/scripts/capture.py` (needs `VIDEO_CAPTURE_URL`) | Same, against a running capture service |
 | Video cache | `/opt/data/cache/videos/` | Pass a writable output directory explicitly |
 | Retained jobs | `/opt/data/video-jobs/` | Pass `--work-root` explicitly |
 | Integrated extractor | `/opt/data/scripts/extract_video_info.py` | Verify the installed path; set `HERMES_VIDEO_EXTRACTOR` for the long worker |
@@ -20,7 +21,7 @@ The Douyin collector uses a persistent anonymous browser profile. On Linux it us
 when a display is absent. Leave that profile in place; it is separate from scratch media.
 Its location is selected by `DOUYIN_PROFILE` and defaults to `/opt/data/cache/douyin-profile`.
 For a local run, point that variable at a writable directory. Pass the output directory
-as the second argument to either capture script.
+as the second argument to `capture.py`.
 
 Both collectors prune recognized scratch media older than six hours on a later capture.
 Before resuming, check whether the source remains available. Long-video preparation

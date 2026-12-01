@@ -46,8 +46,9 @@ Read `error_code` and the process exit status. An error payload is not a transcr
 - If captions are disabled or the video is unavailable, report that specific result.
 - If the dependency is missing, use the command with `--with`; avoid `uv pip install`
   outside a project environment.
-- If captions remain unavailable, use authorized media with the configured local
-  transcription provider or request a transcript or forwarded file.
+- If captions remain unavailable, capture the video with `capture.py URL`, then use that
+  authorized media with the configured local transcription provider, or request a transcript
+  or forwarded file.
 
 ## Produce the requested artifact
 

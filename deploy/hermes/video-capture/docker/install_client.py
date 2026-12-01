@@ -7,9 +7,12 @@ import time
 from pathlib import Path
 
 FILES = {
-    "scripts/capture-douyin.py": "scripts/capture_remote.py",
+    "scripts/capture.py": "scripts/capture.py",
+    "scripts/capture-douyin.py": "scripts/capture-client-douyin.py",
     "scripts/capture-youtube.py": "scripts/capture-youtube.py",
     "scripts/capture_remote.py": "scripts/capture_remote.py",
+    "scripts/capture_platforms.py": "scripts/capture_platforms.py",
+    "scripts/capture_errors.py": "scripts/capture_errors.py",
     "scripts/youtube_urls.py": "scripts/youtube_urls.py",
     "scripts/extract_video_info.py": "scripts/extract_video_info.py",
     "scripts/process_video.py": "scripts/process_video.py",
@@ -51,7 +54,7 @@ def install(source, home):
         dest.parent.mkdir(parents=True, exist_ok=True)
         temporary = dest.with_name(dest.name + ".capture-install")
         shutil.copyfile(source / origin, temporary)
-        temporary.chmod(0o755 if target.endswith(("capture-douyin.py", "capture-youtube.py")) else 0o644)
+        temporary.chmod(0o755 if target.endswith(("capture.py", "capture-douyin.py", "capture-youtube.py")) else 0o644)
         temporary.replace(dest)
     print(json.dumps({"installed": list(FILES), "backup": str(backup)}))
 

@@ -8,7 +8,7 @@ never tries to forge one: it loads the page, watches what the page itself asks
 for, then downloads that URL through the same browser session (cookies, Referer
 and UA already correct).
 
-Usage: capture.py <url> [outdir]
+Usage: capture-post.py <url> [outdir]  (the capture service runs this; Hermes uses capture.py)
 Prints a JSON object describing what was captured.
 
 Everything it writes is scratch. A capture costs roughly 7 MB — a ~2 MB mp4
@@ -19,11 +19,14 @@ import asyncio, json, os, sys, re, time
 from html import unescape
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
+import capture_platforms
 from browser_network_guard import (
     install_public_network_guard, guarded_get, is_public_web_url,
     validate_capture_entry_url,
 )
 
+
+TIKTOK = capture_platforms.get("tiktok")
 
 # Scratch older than this is from a finished capture; the note is what persists.
 PRUNE_AGE_HOURS = 6
@@ -92,7 +95,6 @@ def video_url_entries(post):
     video = post.get("itemInfos", post).get("video", {})
     result = []
     seen = set()
-    media_roots = ("tiktok.com", "tiktokcdn.com", "tiktokv.com")
     for key in ("playAddr", "downloadAddr", "urls"):
         value = video.get(key)
         values = value if isinstance(value, list) else [value]
@@ -101,8 +103,7 @@ def video_url_entries(post):
                 continue
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower().rstrip(".")
-            if (parsed.scheme.lower() != "https"
-                    or not any(host == root or host.endswith("." + root) for root in media_roots)):
+            if parsed.scheme.lower() != "https" or not TIKTOK.is_media_host(host):
                 continue
             seen.add(url)
             result.append((key, url))
@@ -277,9 +278,12 @@ async def capture(url, outdir):
                            slides=[], files=[])
                 for number, candidates in enumerate(slides, 1):
                     dest = os.path.join(outdir, f"{post_id}_{number - 1}.webp")
-                    saved = False
+                    saved = None
                     for candidate in candidates:
-                        if not isinstance(candidate, str) or urlparse(candidate).scheme not in {"http", "https"}:
+                        if not isinstance(candidate, str):
+                            continue
+                        source_parts = urlparse(candidate)
+                        if source_parts.scheme.lower() != "https" or not TIKTOK.is_image_host(source_parts.hostname):
                             continue
                         try:
                             response = await guarded_get(ctx.request, candidate, headers={"Referer": page.url}, timeout=60000)
@@ -288,13 +292,20 @@ async def capture(url, outdir):
                             image = await response.body()
                         except Exception:
                             continue
-                        if len(image) < 10_000:
+                        download_parts = urlparse(getattr(response, "url", candidate))
+                        if (len(image) < capture_platforms.TIKTOK_MIN_SLIDE_BYTES
+                                or download_parts.scheme.lower() != "https"
+                                or not TIKTOK.is_image_host(download_parts.hostname)):
                             continue
                         with open(dest, "wb") as output:
                             output.write(image)
-                        saved = True
+                        saved = {
+                            "source_scheme": source_parts.scheme.lower(), "source_host": source_parts.hostname,
+                            "download_scheme": download_parts.scheme.lower(), "download_host": download_parts.hostname,
+                        }
                         break
-                    out["slides"].append({"slide": number, "file": dest if saved else None, "downloaded": saved})
+                    out["slides"].append({"slide": number, "file": dest if saved else None,
+                                          "downloaded": bool(saved), **(saved or {})})
                     if saved:
                         out["files"].append(dest)
                     else:
@@ -302,7 +313,10 @@ async def capture(url, outdir):
                 out["downloaded_count"] = len(out["files"])
                 out["ok"] = not out["missing_slides"]
                 out["status"] = "complete" if out["ok"] else ("partial" if out["files"] else "failed")
-                if not out["ok"]:
+                if out["ok"]:
+                    out.update(media_source_verified=True,
+                               source_verification=capture_platforms.TIKTOK_CAROUSEL_SOURCE)
+                else:
                     out["error"] = "carousel has missing slides"
                 return out
             dest = os.path.join(outdir, f"{post_id}.mp4")
@@ -320,9 +334,7 @@ async def capture(url, outdir):
                 download_url = getattr(response, "url", media_url)
                 download_parts = urlparse(download_url)
                 download_host = (download_parts.hostname or "").lower().rstrip(".")
-                if (download_parts.scheme.lower() != "https"
-                        or not any(download_host == root or download_host.endswith("." + root)
-                                   for root in ("tiktok.com", "tiktokcdn.com", "tiktokv.com"))):
+                if download_parts.scheme.lower() != "https" or not TIKTOK.is_media_host(download_host):
                     continue
                 with open(dest, "wb") as output:
                     output.write(body)
