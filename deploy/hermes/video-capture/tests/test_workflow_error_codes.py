@@ -154,6 +154,25 @@ class RuntimeCodeTests(unittest.TestCase):
         self.assertEqual(coded.code, "transient_network")
         self.assertIs(coded.__cause__, original)
 
+    def test_a_full_capture_queue_requeues_the_item_with_backoff(self):
+        import capture_remote
+
+        class Busy:
+            def __init__(self, base):
+                pass
+
+            def submit(self, url, platform=None):
+                raise CaptureError("service_busy", "capture queue is full; retry after a job completes")
+
+        workflow = Workflow(Path(tempfile.mkdtemp()))
+        item = workflow.submit([URL])[0]
+        runtime = swf.Runtime.__new__(swf.Runtime)
+        with patch.dict("os.environ", {"VIDEO_CAPTURE_URL": "http://capture.test"}), \
+                patch.object(capture_remote, "CaptureClient", Busy):
+            saved = workflow.process_item(item["id"], runtime)
+        self.assertEqual((saved["state"], saved["error_code"]), ("queued", "service_busy"))
+        self.assertIsNotNone(saved["retry_at"])
+
     def test_the_original_error_survives_a_failed_lookup_or_a_job_without_a_code(self):
         original = RuntimeError("Executable doesn't exist")
         for job in (RuntimeError("service unreachable"),

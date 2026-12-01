@@ -69,6 +69,9 @@ class CaptureClient:
                 message = "capture request failed"
             if exc.code == 404 and path.startswith("/jobs/"):
                 raise CaptureJobNotFound(message) from None
+            if method == "POST" and path == "/jobs" and exc.code in (400, 409):
+                # 409: queue full or low disk, so retry later. 400: the service rejects the URL.
+                raise CaptureError("service_busy" if exc.code == 409 else "unsupported", message) from None
             raise RuntimeError(message) from None
         except (urllib.error.URLError, TimeoutError, ConnectionError, HTTPException) as exc:
             raise CaptureTrackingInterrupted("capture service tracking interrupted: " + str(exc)) from exc

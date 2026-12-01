@@ -12,6 +12,7 @@ CODES = {
     "expired": True,              # scratch media expired before retention
     "transient_network": True,    # DNS, connection reset, HTTP 5xx, short-link resolution flake
     "tracking_interrupted": True, # the client lost contact; the job may still be running
+    "service_busy": True,         # the service refused a new job: queue full or low disk
     "timeout": False,             # a collector exceeded its deadline
     "blocked_access": False,      # captcha, login, region or age gate
     "verification_failed": False, # identity, provenance, size, or checksum proof failed

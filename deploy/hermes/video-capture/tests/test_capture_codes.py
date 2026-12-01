@@ -248,6 +248,36 @@ class ClientCodeTests(unittest.TestCase):
         # Must fail: a missing job is not a TimeoutError, so TimeoutError handlers skip it.
         self.assertNotIsInstance(missing, TimeoutError)
 
+    def refused(self, status, path, method="POST"):
+        """Make one client request fail with the service's HTTP error status."""
+        import io
+        client = capture_remote.CaptureClient("http://127.0.0.1:9")
+        body = io.BytesIO(json.dumps({"error": "refused by the service"}).encode())
+
+        def open_(request, timeout=None):
+            raise urllib.error.HTTPError(request.full_url, status, "refused", {}, body)
+
+        client.opener = type("Opener", (), {"open": staticmethod(open_)})()
+        return lambda: client.request(method, path, {"url": URL} if method == "POST" else None)
+
+    def test_a_busy_service_raises_a_retryable_code_on_submit(self):
+        with self.assertRaises(CaptureError) as caught:
+            self.refused(409, "/jobs")()
+        self.assertEqual(caught.exception.code, "service_busy")
+        self.assertTrue(caught.exception.retryable)
+        self.assertIsInstance(caught.exception, RuntimeError)  # existing handlers still catch it
+
+    def test_a_rejected_submit_is_unsupported(self):
+        with self.assertRaises(CaptureError) as caught:
+            self.refused(400, "/jobs")()
+        self.assertEqual(caught.exception.code, "unsupported")
+
+    def test_a_cancel_conflict_is_not_a_busy_queue(self):
+        # Must fail: 409 from /cancel means the worker did not stop, not that the queue is full.
+        with self.assertRaises(RuntimeError) as caught:
+            self.refused(409, "/jobs/" + "a" * 32 + "/cancel")()
+        self.assertNotEqual(getattr(caught.exception, "code", None), "service_busy")
+
     def fake(self, jobs):
         client = capture_remote.CaptureClient("http://127.0.0.1:9")
         queue = iter(jobs)

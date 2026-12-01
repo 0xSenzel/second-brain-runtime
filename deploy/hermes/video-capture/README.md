@@ -138,6 +138,12 @@ and a safe `error` message (no URL queries, cookies, or tokens). `capture_classi
 the mapping from collector codes and exceptions to those codes. The client and the CLI JSON
 output return the same `error_code`. The workflow retries only retryable codes, with
 exponential backoff (30 s, then 60 s, 120 s, ... capped at 30 min) and stops after 5 attempts.
+When the service refuses a new job because the queue is full or disk space is low (HTTP 409),
+the client raises `service_busy`, which is retryable. A rejected URL (HTTP 400) is `unsupported`.
+
+The service stamps each result with its job's `platform` and `submitted_url` when the collector
+omits them, and verifies the result with the job's platform. A result that names a different
+platform fails with `verification_failed`.
 
 The service keeps a SQLite lookup index at `/var/lib/capture/jobs.sqlite3`. `job.json` stays
 the source of truth, and the service rebuilds the index from those files at startup. Queued

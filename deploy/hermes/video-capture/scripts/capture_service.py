@@ -65,9 +65,21 @@ def validate_capture_url(url):
     return platform
 
 
-def validate_result(result, outdir, requested_url=None):
+def validate_result(result, outdir, requested_url=None, platform=None):
     """Verify a collector report once, with the shared platform rules."""
-    capture_platforms.verify_result(result, outdir, requested_url)
+    capture_platforms.verify_result(result, outdir, requested_url, platform)
+
+
+def stamp_result(result, job):
+    """Record the job's platform and submitted URL on its result.
+
+    Collectors do not all report these (the Douyin collector reports neither), and Hermes
+    requires both. A collector value that differs is kept so verification rejects it.
+    """
+    if isinstance(result, dict):
+        result.setdefault("platform", job["platform"])
+        result.setdefault("submitted_url", job["url"])
+    return result
 
 
 validate_youtube_result = validate_tiktok_result = validate_result
@@ -452,10 +464,10 @@ class CaptureJobs:
                 if status in {"running", "queued"}:
                     return {**existing, "request_alias": url}
                 if status == "complete" and time.time() - existing.get("finished_at", 0) < RETENTION_SECONDS:
-                    result = existing.get("result") or {}
+                    result = stamp_result(existing.get("result") or {}, existing)
                     try:
                         source_dir = self.media_root / existing["id"]
-                        validate_result(result, source_dir, existing["url"])
+                        validate_result(result, source_dir, existing["url"], platform)
                         self._backfill_checksum(existing, verify=True)
                         result = existing.get("result") or {}
                         if result.get("ok") is True and result.get("sha256") == _sha256(Path(result["file"])):
@@ -531,7 +543,8 @@ class CaptureJobs:
                 result = self.runner(job["url"], outdir, progress, cancel_event=cancel_event)
             else:
                 result = self.runner(job["url"], outdir, progress)
-            validate_result(result, outdir, job["url"])
+            stamp_result(result, job)
+            validate_result(result, outdir, job["url"], job["platform"])
             if job.get("platform") == "youtube":
                 requested = parse_youtube_url(job["url"])
                 if result.get("ok") is True and requested["video_id"] != str(result.get("video_id")):

@@ -328,15 +328,23 @@ def detect(url: str, default: str | None = None) -> str:
     raise ValueError("URL host is not an allowlisted YouTube, TikTok, or Douyin domain")
 
 
-def verify_result(result: dict, outdir, requested_url: str | None = None) -> None:
+def verify_result(result: dict, outdir, requested_url: str | None = None,
+                  platform: str | None = None) -> None:
     """Reject incomplete provenance and media outside this capture's directory.
 
     Incomplete or failed results are returned unchanged for the caller to report; only a
-    result that claims success is verified. Raises ``CaptureError("verification_failed")``.
+    result that claims success is verified. ``platform`` is the job's platform: when given,
+    it selects the verifier and the result may not claim a different one. Raises
+    ``CaptureError("verification_failed")``.
     """
     if result.get("ok") is not True or result.get("status") != "complete":
         return
-    platform = PLATFORMS.get(result.get("platform")) or PLATFORMS["douyin"]
+    if platform is not None:
+        if result.get("platform") not in (None, platform):
+            raise VerificationFailed("capture result names a different platform than its job")
+        platform = get(platform)
+    else:
+        platform = PLATFORMS.get(result.get("platform")) or PLATFORMS["douyin"]
     try:
         platform.verify(result, outdir, requested_url)
     except CaptureError:
