@@ -21,7 +21,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 import capture_platforms
 from browser_network_guard import (
-    install_public_network_guard, guarded_get, is_public_web_url,
+    NameResolutionError, check_public_web_url, install_public_network_guard, guarded_get,
     validate_capture_entry_url,
 )
 
@@ -114,13 +114,22 @@ def video_urls(post):
     return [url for _, url in video_url_entries(post)]
 
 
+def is_network_failure(error):
+    """DNS, connection, and timeout failures are transient; policy and HTTP failures are not."""
+    if isinstance(error, (NameResolutionError, ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return True
+    # Playwright reports transport failures as a generic Error with a net:: code.
+    return type(error).__name__ in {"Error", "TimeoutError"} and (
+        "net::ERR_" in str(error) or "getaddrinfo" in str(error) or "Timeout" in str(error))
+
+
 async def resolve_tiktok_url(request_context, url, redirects=5):
     """Resolve short links while keeping every redirect on public TikTok hosts."""
     current = url
     redirect_statuses = {301, 302, 303, 307, 308}
     for hop in range(redirects + 1):
         validate_capture_entry_url(current, "tiktok")
-        if not await is_public_web_url(current):
+        if not await check_public_web_url(current):
             raise ValueError("TikTok redirect resolved to a non-public destination")
         response = await request_context.get(
             current, timeout=30000, max_redirects=0,
@@ -211,6 +220,8 @@ async def capture(url, outdir):
                 resolved_url = await resolve_tiktok_url(ctx.request, url)
             except Exception as error:
                 out["error"] = f"TikTok URL resolution failed: {type(error).__name__}"
+                if is_network_failure(error):
+                    out["error_code"] = "network_error"
                 return out
             try:
                 await page.goto(resolved_url, wait_until="domcontentloaded", timeout=90000)

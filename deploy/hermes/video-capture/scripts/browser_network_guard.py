@@ -43,21 +43,37 @@ def match_player_media_source(player_source: str, observed_urls: list[str]) -> s
     return source if source in set(observed_urls) else None
 
 
-async def is_public_web_url(url: str, timeout: float = 3.0) -> bool:
+class NameResolutionError(ConnectionError):
+    """DNS lookup failed or timed out; the destination's address is unknown, not private."""
+
+
+async def check_public_web_url(url: str, timeout: float = 3.0) -> bool:
+    """Return whether every resolved address is public; raise NameResolutionError if DNS fails."""
     try:
         parsed = urlsplit(url)
         host = parsed.hostname or ""
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        resolved = [host]
+    except ValueError:
+        loop = asyncio.get_running_loop()
         try:
-            ipaddress.ip_address(host)
-            resolved = [host]
-        except ValueError:
-            loop = asyncio.get_running_loop()
             records = await asyncio.wait_for(
                 loop.getaddrinfo(host, port, type=socket.SOCK_STREAM), timeout=timeout
             )
-            resolved = sorted({record[4][0] for record in records})
-        return is_public_request(url, resolved)
+        except (OSError, asyncio.TimeoutError) as exc:
+            raise NameResolutionError(f"could not resolve {host}") from exc
+        resolved = sorted({record[4][0] for record in records})
+    return is_public_request(url, resolved)
+
+
+async def is_public_web_url(url: str, timeout: float = 3.0) -> bool:
+    """Fail closed: any lookup failure counts as not public."""
+    try:
+        return await check_public_web_url(url, timeout)
     except Exception:
         return False
 
