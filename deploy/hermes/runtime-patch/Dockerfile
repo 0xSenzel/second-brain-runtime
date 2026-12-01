@@ -11,6 +11,9 @@ COPY runtime-patch/manifest.json runtime-patch/apply_runtime.py runtime-patch/se
 COPY runtime-patch/patched/ /opt/hermes-runtime/patched/
 COPY runtime-patch/extension/ /opt/durable-video/
 COPY runtime-patch/plugin/ /opt/hermes/plugins/durable-video/
+# Copy the video scripts before the self-check: intake and retention import the capture
+# platform registry from them, and the self-check runs those tests.
+COPY video-capture/scripts/ /opt/video-capture/scripts/
 RUN --network=none /opt/hermes/.venv/bin/python /opt/hermes-runtime/apply_runtime.py \
     && /opt/hermes/.venv/bin/python -m unittest discover -s /opt/hermes-runtime -p test_apply_runtime.py \
     && /opt/hermes/.venv/bin/python /opt/hermes-runtime/selfcheck.py
@@ -19,7 +22,6 @@ RUN --network=none /opt/hermes/.venv/bin/python /opt/hermes-runtime/apply_runtim
 # /opt/data holds only data. The capture service has its own copy of scripts/
 # in the capture image; its capture-douyin.py is the service worker. In Hermes,
 # capture.py is the client, and capture-douyin.py is the legacy-name wrapper.
-COPY video-capture/scripts/ /opt/video-capture/scripts/
 RUN --network=none cd /opt/video-capture/scripts \
     && mv capture-client-douyin.py capture-douyin.py \
     && chmod 0755 capture.py capture-douyin.py capture-youtube.py \

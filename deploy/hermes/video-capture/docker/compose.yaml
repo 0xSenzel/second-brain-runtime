@@ -9,7 +9,7 @@
 # web through the gateway's egress proxy, which allows HTTPS to public addresses only.
 services:
   video-capture:
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.4}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.5}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -42,7 +42,7 @@ services:
 
   capture-gateway:
     # Same image as video-capture; runs only the standard-library gateway script.
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.4}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.5}
     pull_policy: never
     container_name: hermes-capture-gateway
     init: true

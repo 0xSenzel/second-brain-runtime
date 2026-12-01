@@ -15,7 +15,7 @@ include:
 
 services:
   hermes:
-    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.4}
+    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.5}
     pull_policy: never
     build:
       # Context is this directory so the image can copy both runtime-patch/
@@ -67,7 +67,7 @@ services:
         target: /backups
 
   video-worker:
-    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.4}
+    image: ${HERMES_IMAGE:-hermes-local:durable-video-20261201.5}
     pull_policy: never
     container_name: hermes-video-worker
     user: hermes
