@@ -6,13 +6,22 @@ Review of commit `7e856bb` (December 1, 2026). Script paths are relative to
 
 ## Status
 
+The unified design (steps 3–7) was approved on December 1, 2026, without an Instagram login:
+public Instagram share links open anonymously.
+
 | Step | State | Fixes |
 | --- | --- | --- |
-| 1. Hotfix | Released on December 1, 2026 as `20261201.3`. Not committed. | C1, C3, C4; C2 for Douyin only |
-| 2. Release gate | Done in the working tree. Takes effect at the next `release.sh` run. Not committed. | O1 |
-| 3–7 | Not started. Waiting for design approval. | The remaining gaps |
+| 1. Hotfix | Released as `20261201.3`. Committed. | C1, C3, C4; C2 for Douyin only |
+| 2. Release gate | Committed. In effect from the `20261201.4` release. | O1 |
+| Network isolation | Released as `20261201.4`. Committed. | S1, S3; the TikTok first-lookup DNS failures |
+| 3–7 | In progress. | The remaining gaps |
 
-Open gaps: C2 for TikTok, C5, S1–S4, and O2–O6.
+Open gaps: C2 for TikTok, C5, S2, S4, and O2–O6.
+
+The TikTok DNS lead had a cause after all: the first lookups in a fresh container sometimes
+fail. The gateway retries a failed lookup twice. Network isolation also exposed a Douyin
+dependency on IPv6: its CDN is several times slower over IPv4 from this host, and pages
+stalled until the gateway connected over IPv6 first.
 
 ## Architecture
 
