@@ -22,7 +22,7 @@ from urllib.parse import urljoin, urlparse
 import capture_platforms
 from browser_network_guard import (
     NameResolutionError, check_public_web_url, install_public_network_guard, guarded_get,
-    validate_capture_entry_url,
+    playwright_proxy, validate_capture_entry_url,
 )
 
 
@@ -135,6 +135,9 @@ async def resolve_tiktok_url(request_context, url, redirects=5):
             current, timeout=30000, max_redirects=0,
         )
         if response.status not in redirect_statuses:
+            if response.status >= 500:
+                # TikTok or the egress proxy failed upstream; retry later.
+                raise ConnectionError(f"TikTok URL resolution returned HTTP {response.status}")
             if not 200 <= response.status < 400:
                 raise RuntimeError(f"TikTok URL resolution returned HTTP {response.status}")
             return current
@@ -184,6 +187,9 @@ class _StateParser(HTMLParser):
 def _chromium_launch_kwargs():
     """Use the runtime's browser binary when Playwright's pinned bundle is absent."""
     options = {"headless": True, "args": ["--no-sandbox"]}
+    proxy = playwright_proxy()
+    if proxy:
+        options["proxy"] = proxy
     executable = os.environ.get("AGENT_BROWSER_EXECUTABLE_PATH")
     if executable:
         if not os.path.isfile(executable):

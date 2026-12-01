@@ -91,7 +91,7 @@ def run_offline_tests(image: str) -> None:
     )
 
 
-def run_reference_capture(image: str, network: str) -> dict:
+def run_reference_capture(image: str, network: str, egress_proxy: str | None = None) -> dict:
     with tempfile.TemporaryDirectory(prefix="capture-candidate-") as folder:
         root = Path(folder)
         media = root / "media"
@@ -100,6 +100,7 @@ def run_reference_capture(image: str, network: str) -> dict:
         media.chmod(0o777)
         process = _docker(
             "run", "--rm", "--network", network,
+            *(["--env", f"CAPTURE_EGRESS_PROXY={egress_proxy}"] if egress_proxy else []),
             "--mount", f"type=bind,source={root},target=/candidate",
             "--entrypoint", "python", image,
             "/app/scripts/capture_youtube.py", REFERENCE_URL, "/candidate/media",
@@ -137,7 +138,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="candidate image tag or image ID")
     parser.add_argument("--build", action="store_true", help="build the candidate before testing it")
-    parser.add_argument("--network", help="capture-egress Docker network for the reference acceptance run")
+    parser.add_argument("--network", help="Docker network for the reference acceptance run (deployment_capture-backend)")
+    parser.add_argument("--egress-proxy", default="http://capture-gateway:3128",
+                        help="egress proxy on that network; pass an empty value for a network with direct egress")
     parser.add_argument("--report", type=Path, help="write the sanitized reference acceptance report")
     parser.add_argument("--validate-report", type=Path, help="validate an earlier candidate acceptance report")
     parser.add_argument("--old-image", help="compare deployed runtime pins before promotion")
@@ -168,7 +171,7 @@ def main() -> int:
     if not args.network or not args.report:
         parser.error("provide --network and --report to run candidate acceptance")
     run_offline_tests(args.image)
-    report = run_reference_capture(args.image, args.network)
+    report = run_reference_capture(args.image, args.network, args.egress_proxy or None)
     accepted = validate_reference_report(report, candidate_runtime)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

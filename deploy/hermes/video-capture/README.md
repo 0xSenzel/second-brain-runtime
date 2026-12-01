@@ -11,18 +11,35 @@ Hermes image at `/opt/video-capture/scripts/`; the capture service has its own i
 | --- | --- | --- |
 | Official Hermes container | Agent, transcription, visual analysis, and standard-library capture client | `hermes-data` |
 | `hermes-video-capture` | Browser navigation, YouTube download, matched metadata, and full audio/video decode | `hermes-capture-state` |
+| `hermes-capture-gateway` | API relay to the capture service, and the only egress proxy | None |
 | Shared video cache | Captured media available at the same path in both containers | `hermes-capture-media` |
 
 The capture image extends Microsoft's Playwright Python image, pinned by version and
 digest. Its Python dependencies use a lockfile with hashes. The build checks headed
 Chromium, a writable profile, and full audio/video decode as the runtime user.
 
-The capture service has a private Docker interface and no published port. It has no
-Docker socket, Hermes credentials, or vault mount. Browser and media checks cover public
-destinations and redirects. YouTube requests pass through a short-lived local CONNECT
-gate that allows only YouTube hosts resolved to public addresses. This gate is an internal
-worker boundary, not an external proxy. The client uses the private service address
-supplied by `VIDEO_CAPTURE_URL`; users submit HTTPS Douyin, TikTok, or YouTube URLs.
+The capture service has no published port, Docker socket, Hermes credentials, or vault
+mount. Its container sits only on the internal `capture-backend` network, so it can't open
+connections to Hermes, the host, or the internet. The capture gateway is its only way in
+and out:
+
+| Network | Internal | Members |
+| --- | --- | --- |
+| `capture` | Yes | `hermes`, `video-worker`, gateway (alias `video-capture`) |
+| `capture-backend` | Yes | gateway, `video-capture` |
+| `capture-egress` | No | gateway |
+
+- **API relay (port 8080).** Hermes and the worker use `VIDEO_CAPTURE_URL=http://video-capture:8080`,
+  which resolves to the gateway. The gateway forwards to `hermes-video-capture:8080`.
+- **Egress proxy (port 3128).** Collectors set `CAPTURE_EGRESS_PROXY=http://capture-gateway:3128`.
+  The proxy accepts HTTPS `CONNECT` to port 443 only. It resolves each hostname once, refuses
+  any private or reserved answer, and connects to the address it checked, IPv6 first. It logs
+  every refusal with the destination, never a path or query. A failed lookup is retried twice.
+
+Browser and media checks still run inside the collectors. Behind the proxy they skip local
+DNS, because the proxy enforces the public-address rule. YouTube requests also pass through
+a short-lived local CONNECT gate that allows only YouTube hosts, and that gate forwards
+through the egress proxy. Users submit HTTPS Douyin, TikTok, or YouTube URLs.
 
 The YouTube worker uses pinned yt-dlp `2026.08.19`, yt-dlp-ejs `0.8.0`, and Deno `2.9.8`.
 It accepts one public, completed video or Short at up to 1080p and 2 GiB. It uses no account
@@ -183,7 +200,7 @@ When you change yt-dlp, EJS, or Deno pins, build and accept the candidate before
 
 ```sh
 python3 docker/candidate_runtime.py --image hermes-video-capture:CANDIDATE \
-  --build --network deployment_capture --report /private/tmp/capture-candidate.json
+  --build --network deployment_capture-backend --report /private/tmp/capture-candidate.json
 VIDEO_CAPTURE_CANDIDATE_ACCEPTANCE=/private/tmp/capture-candidate.json \
   deploy/hermes/release.sh
 ```

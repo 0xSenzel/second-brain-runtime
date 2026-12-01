@@ -7,10 +7,28 @@ import socket
 from urllib.parse import urljoin, urlsplit
 
 import capture_platforms
+from youtube_egress import egress_proxy_url
 
 
 def validate_capture_entry_url(url: str, platform: str) -> None:
     capture_platforms.get(platform).validate_url(url)
+
+
+def _web_url_shape(url: str) -> bool:
+    """HTTP(S), a host, no embedded credentials, and a default port."""
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+            and not parsed.username and not parsed.password and port in (None, 80, 443))
+
+
+def playwright_proxy() -> dict | None:
+    """Playwright ``proxy`` option for the shared egress proxy, or None without one."""
+    proxy = egress_proxy_url()
+    return {"server": proxy} if proxy else None
 
 
 def is_public_request(url: str, resolved_ips: list[str] | None = None) -> bool:
@@ -59,6 +77,10 @@ async def check_public_web_url(url: str, timeout: float = 3.0) -> bool:
         ipaddress.ip_address(host)
         resolved = [host]
     except ValueError:
+        if egress_proxy_url():
+            # No local DNS behind the egress proxy. The proxy resolves the name, rejects
+            # non-public answers, and connects to the address it checked.
+            return _web_url_shape(url)
         loop = asyncio.get_running_loop()
         try:
             records = await asyncio.wait_for(
@@ -114,7 +136,8 @@ async def guarded_download(url, dest, *, headers=None, redirects=5, progress=Non
 
     current = url
     # Keep proxy routing and automatic redirects from bypassing destination checks.
-    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=60) as client:
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=60,
+                                 proxy=egress_proxy_url()) as client:
         async with asyncio.timeout(600):
             for _ in range(redirects + 1):
                 if urlsplit(current).scheme.lower() != "https":

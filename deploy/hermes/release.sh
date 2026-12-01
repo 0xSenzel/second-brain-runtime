@@ -77,7 +77,7 @@ mkdir -p "$RECORD"
 } > "$RECORD/rollback-images.txt"
 
 # 5. Capture first, then the Hermes services that call it.
-compose up -d --no-deps --wait --wait-timeout 60 video-capture
+compose up -d --no-deps --wait --wait-timeout 60 video-capture capture-gateway
 compose up -d --no-deps hermes video-worker
 
 printf 'Released capture %s and Hermes %s. Rollback records: %s\n' "$CAPTURE_IMAGE_REF" "$HERMES_IMAGE_REF" "$RECORD"

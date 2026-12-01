@@ -1,7 +1,15 @@
-# Include this service in the main deployment; it never mounts hermes-data.
+# Include these services in the main deployment; neither mounts hermes-data.
+#
+# Network boundary (security-sensitive):
+#   capture          internal  hermes, video-worker, capture-gateway (alias video-capture)
+#   capture-backend  internal  capture-gateway, video-capture
+#   capture-egress   internet  capture-gateway only
+# The capture container runs browsers on untrusted pages. It sits on capture-backend
+# only, so it cannot reach Hermes, the host, or the internet directly. It reaches the
+# web through the gateway's egress proxy, which allows HTTPS to public addresses only.
 services:
   video-capture:
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.3}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.4}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -12,6 +20,7 @@ services:
     shm_size: 1gb
     environment:
       TZ: Asia/Kuala_Lumpur
+      CAPTURE_EGRESS_PROXY: http://capture-gateway:3128
     volumes:
       - type: volume
         source: capture-state
@@ -20,12 +29,46 @@ services:
         source: capture-media
         target: /opt/data/cache/videos
     networks:
-      - capture
-      - capture-egress
+      - capture-backend
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  capture-gateway:
+    # Same image as video-capture; runs only the standard-library gateway script.
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.4}
+    pull_policy: never
+    container_name: hermes-capture-gateway
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 5s
+    entrypoint: ["python", "/app/scripts/capture_gateway.py"]
+    environment:
+      TZ: Asia/Kuala_Lumpur
+      CAPTURE_API_UPSTREAM: hermes-video-capture:8080
+    networks:
+      capture:
+        aliases:
+          - video-capture
+      capture-backend: {}
+      capture-egress: {}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; [socket.create_connection(('127.0.0.1', p), 3).close() for p in (8080, 3128)]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     logging:
       driver: json-file
       options:
@@ -42,6 +85,8 @@ volumes:
 
 networks:
   capture:
+    internal: true
+  capture-backend:
     internal: true
   capture-egress:
     # Douyin's player assets load faster over IPv6 on this OrbStack deployment.

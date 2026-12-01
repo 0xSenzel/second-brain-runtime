@@ -33,7 +33,9 @@ Prints a JSON object describing what was captured.
 import asyncio, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-from browser_network_guard import install_public_network_guard, guarded_get, guarded_download, validate_capture_entry_url
+from browser_network_guard import (
+    install_public_network_guard, guarded_get, guarded_download, playwright_proxy, validate_capture_entry_url,
+)
 
 PROFILE = os.environ.get("DOUYIN_PROFILE", "/opt/data/cache/douyin-profile")
 def _browsers_path():
@@ -364,6 +366,7 @@ async def capture(url, outdir):
             viewport={"width": 1470, "height": 956},
             service_workers="block",
             args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
+            **({"proxy": playwright_proxy()} if playwright_proxy() else {}),
         )
         await install_public_network_guard(ctx)
         pg = ctx.pages[0] if ctx.pages else await ctx.new_page()
