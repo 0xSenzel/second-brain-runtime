@@ -114,7 +114,9 @@ class IntegratedExtractorTests(unittest.TestCase):
                 patch.object(module, "verify_full_decode"),
                 patch.object(module, "_load_hermes_tools", side_effect=load_tools),
                 patch.object(module, "_transcribe", return_value={"status": "complete", "text": "spoken words"}),
-                patch.object(module, "_analyze_visual", return_value={"status": "complete", "text": "visible content"}),
+                patch.object(module, "_analyze_visual", return_value={
+                    "status": "complete", "text": "visible content",
+                    "sampled_frames": [{"status": "complete"}], "coverage": {"status": "complete"}}),
                 patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]),
             ):
                 result = module.extract_video_info("https://youtu.be/0M7EXtYko04")
@@ -196,19 +198,19 @@ class CaptureTests(unittest.TestCase):
             return await request.get(*args, **kwargs)
 
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(collector, "install_public_network_guard", AsyncMock()), patch.object(collector, "guarded_get", get), patch.dict(sys.modules, {"playwright.async_api": types.SimpleNamespace(async_playwright=Manager)}):
+            with patch.object(collector, "install_public_network_guard", AsyncMock()), patch.object(collector, "resolve_tiktok_url", AsyncMock(side_effect=lambda _ctx, value: value)), patch.object(collector, "guarded_get", get), patch.dict(sys.modules, {"playwright.async_api": types.SimpleNamespace(async_playwright=Manager)}):
                 result = asyncio.run(collector.capture("https://www.tiktok.com/@author/video/222", directory))
         return result, request
 
     def test_full_collector_downloads_only_requested_post_media(self):
         response = types.SimpleNamespace(ok=True, body=AsyncMock(return_value=b"\x00" * 4 + b"ftyp" + b"x" * 100001))
         result, request = self.run_tiktok([{"items": [
-            {"id": "111", "video": {"playAddr": "https://cdn.example/wrong.mp4"}},
-            {"id": "222", "video": {"playAddr": "https://cdn.example/right.mp4"}},
+            {"id": "111", "video": {"playAddr": "https://v16.tiktokcdn.com/wrong.mp4"}},
+            {"id": "222", "video": {"playAddr": "https://v16.tiktokcdn.com/right.mp4"}},
         ]}], [response])
         self.assertTrue(result["ok"])
         self.assertTrue(result["media_source_verified"])
-        self.assertEqual(request.get.await_args.args[0], "https://cdn.example/right.mp4")
+        self.assertEqual(request.get.await_args.args[0], "https://v16.tiktokcdn.com/right.mp4")
 
     def test_tiktok_off_platform_redirect_returns_a_structured_failure(self):
         result, request = self.run_tiktok([], [], final_url="https://example.com/feed")
@@ -227,13 +229,13 @@ class CaptureTests(unittest.TestCase):
     def test_tiktok_rejects_a_large_error_page_as_video(self):
         response = types.SimpleNamespace(ok=True, body=AsyncMock(return_value=b"x" * 100001))
         result, _ = self.run_tiktok([
-            {"id": "222", "video": {"playAddr": "https://cdn.example/right.mp4"}}
+            {"id": "222", "video": {"playAddr": "https://v16.tiktokcdn.com/right.mp4"}}
         ], [response])
         self.assertFalse(result["ok"])
 
     def test_collector_rejects_unverified_media(self):
         result, request = self.run_tiktok([
-            {"id": "111", "video": {"playAddr": "https://cdn.example/wrong.mp4"}}
+            {"id": "111", "video": {"playAddr": "https://v16.tiktokcdn.com/wrong.mp4"}}
         ], [types.SimpleNamespace(ok=False), types.SimpleNamespace(ok=False)])
         self.assertFalse(result["ok"])
         self.assertFalse(result["media_source_verified"])
@@ -265,7 +267,7 @@ class CaptureTests(unittest.TestCase):
     def test_tiktok_embed_preserves_html_entities_in_raw_json(self):
         collector = load(ROOT / "scripts/capture-post.py")
         data = {"id": "222", "desc": "Use &quot;hello&quot; as the example.",
-                "video": {"playAddr": "https://cdn.example/222.mp4"}}
+                "video": {"playAddr": "https://v16.tiktokcdn.com/222.mp4"}}
         parser = collector._StateParser()
         parser.feed("<script>" + json.dumps(data) + "</script>")
         self.assertEqual(parser.states, [data])
@@ -282,20 +284,61 @@ class CaptureTests(unittest.TestCase):
     def test_tiktok_selects_requested_post_instead_of_first_recommendation(self):
         capture = load(ROOT / "scripts/capture-post.py")
         states = [{"items": [
-            {"id": "111", "video": {"playAddr": "https://cdn.example/wrong.mp4"}},
+            {"id": "111", "video": {"playAddr": "https://v16.tiktokcdn.com/wrong.mp4"}},
             {"id": "222", "desc": "Requested", "author": {"uniqueId": "author"},
-             "video": {"playAddr": "https://cdn.example/right.mp4"}},
+             "video": {"playAddr": "https://v16.tiktokcdn.com/right.mp4"}},
         ]}]
         post = capture.post_from_states(states, "222")
-        self.assertEqual(capture.video_urls(post), ["https://cdn.example/right.mp4"])
+        self.assertEqual(capture.video_urls(post), ["https://v16.tiktokcdn.com/right.mp4"])
         self.assertIsNone(capture.post_from_states(states, "333"))
 
     def test_tiktok_embed_item_metadata_proves_identity(self):
         capture = load(ROOT / "scripts/capture-post.py")
         post = capture.post_from_states([{"videoData": {"itemInfos": {
-            "id": "222", "text": "caption", "video": {"urls": ["https://cdn.example/222.mp4"]}
+            "id": "222", "text": "caption", "video": {"urls": ["https://v16.tiktokcdn.com/222.mp4"]}
         }}}], "222")
-        self.assertEqual(capture.video_urls(post), ["https://cdn.example/222.mp4"])
+        self.assertEqual(capture.video_urls(post), ["https://v16.tiktokcdn.com/222.mp4"])
+
+    def test_tiktok_media_urls_must_be_https_on_tiktok_hosts(self):
+        capture = load(ROOT / "scripts/capture-post.py")
+        post = {"video": {"playAddr": [
+            "https://cdn.example/a.mp4", "http://v16.tiktokcdn.com/b.mp4",
+            "https://tiktokcdn.com.evil.example/c.mp4", "https://v19.tiktokv.com/d.mp4",
+        ]}}
+        self.assertEqual(capture.video_urls(post), ["https://v19.tiktokv.com/d.mp4"])
+
+    def test_tiktok_short_link_resolution_walks_redirects_on_tiktok_hosts(self):
+        capture = load(ROOT / "scripts/capture-post.py")
+        final = "https://www.tiktok.com/@author/video/222"
+        responses = [
+            types.SimpleNamespace(status=301, headers={"location": "/t/ZTabc/"}),
+            types.SimpleNamespace(status=302, headers={"location": final}),
+            types.SimpleNamespace(status=200, headers={}),
+        ]
+        request = types.SimpleNamespace(get=AsyncMock(side_effect=responses))
+        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=True)):
+            resolved = asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
+        self.assertEqual(resolved, final)
+        self.assertEqual([call.args[0] for call in request.get.await_args_list],
+                         ["https://vm.tiktok.com/ZTabc/", "https://vm.tiktok.com/t/ZTabc/", final])
+
+    def test_tiktok_short_link_off_platform_redirect_is_rejected_before_following(self):
+        capture = load(ROOT / "scripts/capture-post.py")
+        request = types.SimpleNamespace(get=AsyncMock(side_effect=[
+            types.SimpleNamespace(status=302, headers={"location": "https://example.com/feed"}),
+        ]))
+        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=True)):
+            with self.assertRaises(ValueError):
+                asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
+        self.assertEqual(request.get.await_count, 1)
+
+    def test_tiktok_short_link_to_non_public_destination_is_not_requested(self):
+        capture = load(ROOT / "scripts/capture-post.py")
+        request = types.SimpleNamespace(get=AsyncMock())
+        with patch.object(capture, "is_public_web_url", AsyncMock(return_value=False)):
+            with self.assertRaises(ValueError):
+                asyncio.run(capture.resolve_tiktok_url(request, "https://vm.tiktok.com/ZTabc/"))
+        request.get.assert_not_awaited()
 
     def test_douyin_partial_carousel_is_a_partial_result_with_missing_slide(self):
         capture = load(ROOT / "scripts/capture-douyin.py")
