@@ -20,13 +20,14 @@ public Instagram share links open anonymously.
 | 6. Limits and assets | Released as `20261201.5`. | S4; C5 pin and reuse; O3 one hash pass per asset |
 | 7. Collector contract | Released as `20261201.5`. | `request.json` and shared result fields |
 | Instagram | Released as `20261201.5` without a live test, by decision. | New platform, no login |
+| Chromium sandbox | Released as `20261201.6`. | S2 |
 
 Steps 3–7 passed real YouTube, TikTok, and Douyin captures end to end on a throwaway copy of
 the deployment, then real TikTok and Douyin captures in production after the release. Instagram
 shipped without a live capture: its page-data fixtures are synthetic, so the first real
 Instagram link is its first live test.
 
-Open gaps: S2 (Chromium sandbox), O2 (worker loop blocks), O3 (hashing still holds the service
+Open gaps: O2 (worker loop blocks), O3 (hashing still holds the service
 lock), O4 (health counters reset), O5 (Hermes-side scripts still tested in the capture image),
 and O6 (two skill trees).
 

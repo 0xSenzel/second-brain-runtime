@@ -36,6 +36,13 @@ and out:
   any private or reserved answer, and connects to the address it checked, IPv6 first. It logs
   every refusal with the destination, never a path or query. A failed lookup is retried twice.
 
+Capture browsers run with Chromium's sandbox on, so a page that exploits a renderer bug
+stays inside a namespace with almost no rights. The capture container uses
+`docker/chromium-seccomp.json`: Docker's default seccomp profile plus one rule that lets
+the sandbox create namespaces and `chroot` into them. `make_chromium_seccomp.py` rebuilds it
+from a new Docker engine's default profile. `CAPTURE_CHROMIUM_SANDBOX=0` turns the sandbox off
+for local debugging only.
+
 Browser and media checks still run inside the collectors. Behind the proxy they skip local
 DNS, because the proxy enforces the public-address rule. YouTube requests also pass through
 a short-lived local CONNECT gate that allows only YouTube hosts, and that gate forwards
