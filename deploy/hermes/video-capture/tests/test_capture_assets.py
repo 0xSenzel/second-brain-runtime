@@ -69,6 +69,24 @@ class CarouselAssetTests(unittest.TestCase):
         again = self.jobs.submit(TIKTOK_URL)
         self.assertEqual((again["id"], again.get("reused")), (job["id"], True))
 
+    def test_hashing_for_pin_and_reuse_leaves_the_service_lock_free(self):
+        import threading
+        job = self.finish(self.jobs.submit(TIKTOK_URL)["id"])
+        real_sha256, free = service._sha256, []
+
+        def watching_sha256(path):
+            probe = threading.Thread(target=lambda: free.append(self.jobs.lock.acquire(timeout=1)
+                                                                and (self.jobs.lock.release() or True)))
+            probe.start()
+            probe.join()
+            return real_sha256(path)
+
+        with patch.object(service, "_sha256", watching_sha256):
+            self.jobs.pin(job["id"], owner="workflow:test")
+            self.assertTrue(self.jobs.submit(TIKTOK_URL)["reused"])
+        self.assertEqual(len(free), 6)  # three slides hashed for pin, three for reuse
+        self.assertTrue(all(free))
+
     def test_a_changed_slide_blocks_pin_and_reuse(self):
         # Must fail: one altered slide fails the job; it is neither pinned nor reused.
         job = self.finish(self.jobs.submit(TIKTOK_URL)["id"])

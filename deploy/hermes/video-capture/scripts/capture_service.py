@@ -333,34 +333,44 @@ class CaptureJobs:
         elif verify:
             result["sha256"] = digest
 
-    def _assets_intact(self, job):
-        """True when every asset in the job's record sits in its job directory with its recorded SHA-256.
+    def _hashes_match(self, job):
+        """Hash every asset in the job's record. Runs without the service lock.
 
-        One hash pass per asset. A changed asset fails the job, so it is never pinned or reused.
+        True when each asset sits in its job directory with its recorded SHA-256, False when
+        an asset changed, and None when the record or a file is missing.
         """
         record = job.get("record") or capture_platforms.record_for(job)
         if not record or not record.get("assets"):
-            return False
+            return None
         root = (self.media_root / job["id"]).resolve()
         for asset in record["assets"]:
             path = Path(str(asset.get("path") or "")).resolve()
             if not asset.get("sha256") or not path.is_file() or not path.is_relative_to(root):
-                return False
+                return None
             if _sha256(path) != asset["sha256"]:
-                job.update(status="failed", error="captured media checksum changed after verification",
-                           error_code="verification_failed")
-                self.save(job)
                 return False
         return True
+
+    def _mark_changed(self, job_id):
+        """Fail a job whose media changed after verification, so it is never pinned or reused."""
+        with self.lock:
+            job = json.loads((self.directory(job_id) / "job.json").read_text())
+            job.update(status="failed", error="captured media checksum changed after verification",
+                       error_code="verification_failed")
+            self.save(job)
 
     def pin(self, job_id, reason="active analysis or pending review", owner="legacy"):
         if not isinstance(owner, str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,96}", owner):
             raise ValueError("invalid pin owner")
+        job = self.get(job_id)
+        if job.get("status") != "complete" or not (job.get("result") or {}).get("ok"):
+            raise ValueError("only a verified completed capture can be pinned")
+        intact = self._hashes_match(job)  # outside the lock: a 2 GiB hash must not stall other requests
+        if intact is False:
+            self._mark_changed(job_id)
         with self.lock:
             job = self.get(job_id)
-            if job.get("status") != "complete" or not (job.get("result") or {}).get("ok"):
-                raise ValueError("only a verified completed capture can be pinned")
-            if not self._assets_intact(job):
+            if not intact or job.get("status") != "complete":
                 raise ValueError("capture checksum verification failed")
             media_dir = self.media_root / job_id
             if not media_dir.is_dir() or media_dir.is_symlink():
@@ -476,40 +486,64 @@ class CaptureJobs:
             self.changed.notify_all()
             threading.Thread(target=self._run, args=(job, event), daemon=True, name="capture-" + job["id"][:8]).start()
 
+    def _existing_job(self, platform, canonical_id, alias, *, reusable=True):
+        """A queued or running job for this post, else (when ``reusable``) a fresh verified one.
+
+        Call with the lock held. A complete job is returned unhashed; the caller hashes it
+        outside the lock before reusing it.
+        """
+        for job_id in self.index.candidates(platform, canonical_id, alias):
+            try:
+                existing = json.loads((self.directory(job_id) / "job.json").read_text())
+            except (OSError, ValueError):
+                continue
+            old_platform = existing.get("platform")
+            try:
+                old_id = existing.get("canonical_id") or _canonical_identity(existing.get("url", ""), old_platform)
+            except (ValueError, TypeError):
+                continue
+            matches_identity = old_id == canonical_id
+            matches_alias = alias and alias in existing.get("submitted_aliases", [])
+            if old_platform != platform or not (matches_identity or matches_alias):
+                continue
+            status = existing.get("status")
+            if status in {"running", "queued"}:
+                return existing
+            if (reusable and status == "complete"
+                    and time.time() - existing.get("finished_at", 0) < RETENTION_SECONDS):
+                result = stamp_result(existing.get("result") or {}, existing)
+                try:
+                    validate_result(result, self.media_root / existing["id"], existing["url"], platform)
+                    self._backfill_checksum(existing)
+                except (KeyError, OSError, TypeError, ValueError):
+                    continue
+                if result.get("ok") is True:
+                    return existing
+        return None
+
     def submit(self, url):
         platform = validate_capture_url(url)
         canonical_id = _canonical_identity(url, platform)
         alias = canonical_id if canonical_id.startswith("alias:") else None
         with self.lock:
             self.prune()
-            for job_id in self.index.candidates(platform, canonical_id, alias):
-                try:
-                    existing = json.loads((self.directory(job_id) / "job.json").read_text())
-                except (OSError, ValueError):
-                    continue
-                old_platform = existing.get("platform")
-                try:
-                    old_id = existing.get("canonical_id") or _canonical_identity(existing.get("url", ""), old_platform)
-                except (ValueError, TypeError):
-                    continue
-                matches_identity = old_id == canonical_id
-                matches_alias = alias and alias in existing.get("submitted_aliases", [])
-                if old_platform != platform or not (matches_identity or matches_alias):
-                    continue
-                status = existing.get("status")
-                if status in {"running", "queued"}:
-                    return {**existing, "request_alias": url}
-                if status == "complete" and time.time() - existing.get("finished_at", 0) < RETENTION_SECONDS:
-                    result = stamp_result(existing.get("result") or {}, existing)
-                    try:
-                        source_dir = self.media_root / existing["id"]
-                        validate_result(result, source_dir, existing["url"], platform)
-                        self._backfill_checksum(existing)
-                        if result.get("ok") is True and self._assets_intact(existing):
-                            self.save(existing)
-                            return {**existing, "request_alias": url, "reused": True}
-                    except (KeyError, OSError, TypeError, ValueError):
-                        continue
+            existing = self._existing_job(platform, canonical_id, alias)
+            if existing and existing.get("status") in {"running", "queued"}:
+                return {**existing, "request_alias": url}
+        if existing:
+            intact = self._hashes_match(existing)  # outside the lock
+            with self.lock:
+                current = json.loads((self.directory(existing["id"]) / "job.json").read_text())
+                if intact and current.get("status") == "complete":
+                    self.save(current)
+                    return {**current, "request_alias": url, "reused": True}
+            if intact is False:
+                self._mark_changed(existing["id"])
+        with self.lock:
+            # Another request may have queued this post while the media was hashed.
+            active = self._existing_job(platform, canonical_id, alias, reusable=False)
+            if active:
+                return {**active, "request_alias": url}
             if len(self.pending) >= MAX_PENDING_JOBS:
                 raise CaptureBusy("capture queue is full; retry after a job completes")
             free = shutil.disk_usage(self.media_root).free
