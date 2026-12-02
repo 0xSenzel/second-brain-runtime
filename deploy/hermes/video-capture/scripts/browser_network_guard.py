@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import os
 import socket
 from urllib.parse import urljoin, urlsplit
 
@@ -23,6 +24,22 @@ def _web_url_shape(url: str) -> bool:
         return False
     return (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
             and not parsed.username and not parsed.password and port in (None, 80, 443))
+
+
+def chromium_options(*, headless: bool, args=()) -> dict:
+    """Launch options for every capture browser: Chromium's sandbox on, egress proxy when set.
+
+    The sandbox needs docker/chromium-seccomp.json on the capture container; without it the
+    browser fails to start, which fails the capture instead of running unsandboxed.
+    CAPTURE_CHROMIUM_SANDBOX=0 turns it off for local debugging only.
+    """
+    sandbox = os.environ.get("CAPTURE_CHROMIUM_SANDBOX", "1") != "0"
+    options = {"headless": headless, "chromium_sandbox": sandbox,
+               "args": [arg for arg in args if arg != "--no-sandbox"]}
+    proxy = playwright_proxy()
+    if proxy:
+        options["proxy"] = proxy
+    return options
 
 
 def playwright_proxy() -> dict | None:

@@ -21,8 +21,8 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 import capture_platforms
 from browser_network_guard import (
-    NameResolutionError, check_public_web_url, install_public_network_guard, guarded_get,
-    playwright_proxy, validate_capture_entry_url,
+    NameResolutionError, check_public_web_url, chromium_options, install_public_network_guard, guarded_get,
+    validate_capture_entry_url,
 )
 
 
@@ -186,10 +186,7 @@ class _StateParser(HTMLParser):
 
 def _chromium_launch_kwargs():
     """Use the runtime's browser binary when Playwright's pinned bundle is absent."""
-    options = {"headless": True, "args": ["--no-sandbox"]}
-    proxy = playwright_proxy()
-    if proxy:
-        options["proxy"] = proxy
+    options = chromium_options(headless=True)
     executable = os.environ.get("AGENT_BROWSER_EXECUTABLE_PATH")
     if executable:
         if not os.path.isfile(executable):

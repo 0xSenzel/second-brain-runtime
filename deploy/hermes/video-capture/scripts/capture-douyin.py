@@ -35,7 +35,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import capture_platforms
 from browser_network_guard import (
-    install_public_network_guard, guarded_get, guarded_download, playwright_proxy, validate_capture_entry_url,
+    chromium_options, install_public_network_guard, guarded_get, guarded_download, validate_capture_entry_url,
 )
 
 PROFILE = os.environ.get("DOUYIN_PROFILE", "/opt/data/cache/douyin-profile")
@@ -368,11 +368,10 @@ async def capture(url, outdir):
     async with async_playwright() as p:
         progress("browser_launch")
         ctx = await p.chromium.launch_persistent_context(
-            PROFILE, headless=False, locale="zh-CN",
+            PROFILE, locale="zh-CN",
             viewport={"width": 1470, "height": 956},
             service_workers="block",
-            args=["--no-sandbox", "--disable-blink-features=AutomationControlled"],
-            **({"proxy": playwright_proxy()} if playwright_proxy() else {}),
+            **chromium_options(headless=False, args=["--disable-blink-features=AutomationControlled"]),
         )
         await install_public_network_guard(ctx)
         pg = ctx.pages[0] if ctx.pages else await ctx.new_page()

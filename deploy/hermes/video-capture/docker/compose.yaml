@@ -4,12 +4,13 @@
 #   capture          internal  hermes, video-worker, capture-gateway (alias video-capture)
 #   capture-backend  internal  capture-gateway, video-capture
 #   capture-egress   internet  capture-gateway only
-# The capture container runs browsers on untrusted pages. It sits on capture-backend
-# only, so it cannot reach Hermes, the host, or the internet directly. It reaches the
-# web through the gateway's egress proxy, which allows HTTPS to public addresses only.
+# The capture container runs browsers on untrusted pages, with Chromium's sandbox on.
+# It sits on capture-backend only, so it cannot reach Hermes, the host, or the internet
+# directly. It reaches the web through the gateway's egress proxy, which allows HTTPS to
+# public addresses only.
 services:
   video-capture:
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.5}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.6}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -32,6 +33,9 @@ services:
       - capture-backend
     security_opt:
       - no-new-privileges:true
+      # Docker's default seccomp profile plus the calls Chromium's sandbox needs
+      # (see make_chromium_seccomp.py). Without it, browser captures fail to start.
+      - seccomp=./chromium-seccomp.json
     cap_drop:
       - ALL
     logging:
@@ -42,7 +46,7 @@ services:
 
   capture-gateway:
     # Same image as video-capture; runs only the standard-library gateway script.
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.5}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.6}
     pull_policy: never
     container_name: hermes-capture-gateway
     init: true

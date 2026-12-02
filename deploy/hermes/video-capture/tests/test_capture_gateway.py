@@ -230,6 +230,34 @@ class GuardProxyModeTests(unittest.TestCase):
         self.assertIsNone(guard.playwright_proxy())
 
 
+class ChromiumSandboxTests(unittest.TestCase):
+    def test_capture_browsers_launch_sandboxed_by_default(self):
+        with patch.dict(os.environ, {"CAPTURE_EGRESS_PROXY": "http://capture-gateway:3128"}):
+            options = guard.chromium_options(headless=False, args=["--no-sandbox", "--disable-gpu"])
+        self.assertIs(options["chromium_sandbox"], True)
+        self.assertEqual(options["args"], ["--disable-gpu"])  # --no-sandbox is always dropped
+        self.assertEqual(options["proxy"], {"server": "http://capture-gateway:3128"})
+
+    def test_the_sandbox_turns_off_only_by_explicit_opt_out(self):
+        with patch.dict(os.environ, {"CAPTURE_CHROMIUM_SANDBOX": "0"}):
+            self.assertIs(guard.chromium_options(headless=True)["chromium_sandbox"], False)
+        with patch.dict(os.environ, {"CAPTURE_CHROMIUM_SANDBOX": "false"}):
+            self.assertIs(guard.chromium_options(headless=True)["chromium_sandbox"], True)
+
+    def test_no_collector_disables_the_sandbox_and_the_container_has_its_profile(self):
+        for name in ("capture-post.py", "capture-douyin.py", "capture-instagram.py"):
+            with self.subTest(name):
+                self.assertNotIn("--no-sandbox", (ROOT / "scripts" / name).read_text())
+        compose = (ROOT / "docker" / "compose.yaml").read_text()
+        self.assertIn("seccomp=./chromium-seccomp.json", compose)
+        import json
+        profile = json.loads((ROOT / "docker" / "chromium-seccomp.json").read_text())
+        self.assertEqual(profile["defaultAction"], "SCMP_ACT_ERRNO")
+        added = [rule for rule in profile["syscalls"] if rule.get("names") == ["chroot", "clone", "setns", "unshare"]]
+        self.assertEqual(len(added), 1)
+        self.assertNotIn("mount", added[0]["names"])
+
+
 class ApiRelayTests(unittest.TestCase):
     def test_the_relay_forwards_http_to_the_capture_service(self):
         class Health(http.server.BaseHTTPRequestHandler):

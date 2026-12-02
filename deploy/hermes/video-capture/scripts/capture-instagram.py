@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 import capture_platforms
 from platform_instagram import CAROUSEL_SOURCE, VIDEO_SOURCE
 from browser_network_guard import (
-    NameResolutionError, guarded_download, install_public_network_guard, playwright_proxy,
+    NameResolutionError, chromium_options, guarded_download, install_public_network_guard,
     validate_capture_entry_url,
 )
 
@@ -135,10 +135,7 @@ async def capture(url, outdir):
     responses = []
 
     async with async_playwright() as p:
-        options = {"headless": True, "args": ["--no-sandbox"]}
-        if playwright_proxy():
-            options["proxy"] = playwright_proxy()
-        browser = await p.chromium.launch(**options)
+        browser = await p.chromium.launch(**chromium_options(headless=True))
         ctx = await browser.new_context(locale="en-US", service_workers="block")
         try:
             await install_public_network_guard(ctx)
