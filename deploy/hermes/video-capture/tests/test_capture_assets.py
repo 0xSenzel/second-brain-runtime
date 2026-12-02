@@ -99,6 +99,48 @@ class CarouselAssetTests(unittest.TestCase):
         self.finish(fresh["id"])  # let the new capture end before the temporary folder goes
 
 
+class PersistentHealthTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def service(self, runner):
+        return service.CaptureJobs(self.root / "state", self.root / "media", runner=runner)
+
+    def finish(self, jobs, url):
+        job_id = jobs.submit(url)["id"]
+        for _ in range(1000):
+            if jobs.get(job_id)["status"] not in {"queued", "running"}:
+                return job_id
+            time.sleep(0.01)
+        self.fail("capture did not finish")
+
+    def test_counters_survive_a_restart_and_an_expiry(self):
+        outcomes = iter([{"ok": False, "status": "failed", "error_code": "network_error"},
+                         {"ok": False, "status": "failed", "error_code": "request_blocked"}])
+        jobs = self.service(lambda *a: next(outcomes))
+        first = self.finish(jobs, "https://www.douyin.com/video/111")
+        self.finish(jobs, "https://www.douyin.com/video/222")
+        before = jobs.health()["platforms"]["douyin"]
+        # Expiry rewrites status and error_code; the saved outcome keeps the original failure.
+        stored = json.loads((self.root / "state" / "jobs" / first / "job.json").read_text())
+        stored.update(status="expired", error_code="expired")
+        jobs.save(stored)
+        after = self.service(lambda *a: {}).health()
+        self.assertEqual(after["platforms"]["douyin"], before)
+        self.assertEqual(after["platforms"]["douyin"]["failed"], {"transient_network": 1, "blocked_access": 1})
+        self.assertEqual(after["platforms"]["douyin"]["consecutive_failures"], 2)
+        self.assertIsNotNone(after["counters_since"])
+
+    def test_an_expired_job_saved_before_outcomes_is_not_counted(self):
+        # Must fail to count: without a saved outcome, an expired job's original result is unknown.
+        jobs = self.service(lambda *a: {})
+        jobs.save({"id": "c" * 32, "url": "https://www.douyin.com/video/333", "platform": "douyin",
+                   "status": "expired", "error_code": "expired", "finished_at": time.time() - 3600})
+        self.assertEqual(self.service(lambda *a: {}).health()["platforms"], {})
+
+
 class ByteLimitTests(unittest.TestCase):
     def run_with_file(self, size, limit):
         tmp = tempfile.TemporaryDirectory()

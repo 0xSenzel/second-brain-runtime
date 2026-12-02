@@ -50,6 +50,11 @@ def _sha256(path):
     return digest.hexdigest()
 
 
+def _outcome_of(job):
+    """How a job finished. Saved separately because expiry later rewrites status and error_code."""
+    return {"status": job.get("status"), "error_code": job.get("error_code")}
+
+
 def _canonical_identity(url, platform):
     return capture_platforms.get(platform).identity(url)
 
@@ -211,6 +216,7 @@ class CaptureJobs:
         self.cancel_events = {}
         self.started_at = time.time()
         self.stats = {}
+        self.counters_since = None
         self.index = JobIndex(self.state_root / "jobs.sqlite3")
         self._recover()
         with self.lock:
@@ -246,14 +252,22 @@ class CaptureJobs:
     def _recover(self):
         """Rebuild the index from job.json (the source of truth) and re-queue what was waiting."""
         self.index.reset()
+        finished = []
         for path in sorted(self.job_root.glob("*/job.json")):
             job = json.loads(path.read_text())
             if job["status"] == "running":
                 job.update(status="failed", error="capture interrupted by service restart",
                            error_code="service_restart", finished_at=time.time())
+                job["outcome"] = _outcome_of(job)
                 self.save(job)
             else:
                 self._index(job)
+            if job.get("finished_at"):
+                finished.append(job)
+        # /health counts every finished job on disk, in the order they finished, so a restart
+        # keeps the counters, the last failure, and the consecutive-failure streak.
+        for job in sorted(finished, key=lambda item: item["finished_at"]):
+            self._record_outcome(job)
         for job_id, platform in self.index.queued():
             self.pending.append(job_id)
             self._queued_platform[job_id] = platform
@@ -436,23 +450,34 @@ class CaptureJobs:
                 continue
 
     def _record_outcome(self, job):
-        """Count one finished job for /health. Cancellations are neither successes nor failures."""
+        """Count one finished job for /health. Cancellations are neither successes nor failures.
+
+        The count uses the job's saved ``outcome``, which expiry never overwrites. A job saved
+        before outcomes existed counts only while its status still says complete or failed.
+        """
+        outcome = job.get("outcome") or {"status": job.get("status"), "error_code": job.get("error_code")}
+        if outcome.get("status") not in {"complete", "failed", "cancelled"}:
+            return
         entry = self.stats.setdefault(job.get("platform") or "unknown", {
             "completed": 0, "failed": {}, "last_failure": None, "consecutive_failures": 0})
-        if job.get("status") == "complete":
+        if outcome["status"] == "cancelled":
+            return
+        at = job.get("finished_at") or time.time()
+        self.counters_since = min(self.counters_since or at, at)
+        if outcome["status"] == "complete":
             entry["completed"] += 1
             entry["consecutive_failures"] = 0
-        elif job.get("status") == "failed":
-            code = job.get("error_code") or "collector_failed"
+        else:
+            code = outcome.get("error_code") or "collector_failed"
             entry["failed"][code] = entry["failed"].get(code, 0) + 1
-            entry["last_failure"] = {"code": code, "at": time.time()}
+            entry["last_failure"] = {"code": code, "at": at}
             entry["consecutive_failures"] += 1
 
     def health(self):
         with self.lock:
             return {"status": "ready", "active_job": self.active, "active_jobs": list(self.running),
                     "queued_jobs": len(self.pending), "worker_running": self.worker_running,
-                    "workers": self.workers, "since": self.started_at,
+                    "workers": self.workers, "since": self.started_at, "counters_since": self.counters_since,
                     "platforms": json.loads(json.dumps(self.stats))}
 
     def _dispatch_locked(self):
@@ -475,6 +500,7 @@ class CaptureJobs:
             if free < MIN_CAPTURE_FREE_BYTES:
                 job.update(status="failed", error="insufficient free space for a bounded 2 GiB final file and 2 GiB temporary merge budget",
                            finished_at=time.time(), error_code="insufficient_space")
+                job["outcome"] = _outcome_of(job)
                 self.save(job)
                 self._record_outcome(job)
                 self.changed.notify_all()
@@ -644,6 +670,7 @@ class CaptureJobs:
             with self.lock:
                 try:
                     job["finished_at"] = time.time()
+                    job["outcome"] = _outcome_of(job)
                     self.save(job)
                     self._record_outcome(job)
                 finally:

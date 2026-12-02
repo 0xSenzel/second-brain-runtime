@@ -213,8 +213,10 @@ sets how many jobs run at once. At most one job runs per platform at a time.
 
 `GET /jobs/JOB_ID?wait=SECONDS` returns when the job leaves `queued` or `running`, or after
 the timeout (at most 30 s). The client uses it and falls back to polling on an older service.
-`GET /health` lists, per platform since the service started, completed jobs, failed jobs by
-`error_code`, the last failure, and the consecutive failure count.
+`GET /health` lists, per platform, completed jobs, failed jobs by `error_code`, the last failure,
+and the consecutive failure count. The service rebuilds these from every finished job on disk at
+startup, so a restart keeps them; `counters_since` is the oldest finished job counted. Each job
+saves its `outcome`, which expiry never overwrites.
 
 ## Update capture
 
