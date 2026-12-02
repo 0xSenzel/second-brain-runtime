@@ -10,7 +10,7 @@
 # public addresses only.
 services:
   video-capture:
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.6}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.7}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -48,7 +48,7 @@ services:
 
   capture-gateway:
     # Same image as video-capture; runs only the standard-library gateway script.
-    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.6}
+    image: ${CAPTURE_IMAGE:-hermes-video-capture:20261201.7}
     pull_policy: never
     container_name: hermes-capture-gateway
     init: true
