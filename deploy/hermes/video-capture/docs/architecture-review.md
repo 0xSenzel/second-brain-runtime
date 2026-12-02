@@ -25,15 +25,14 @@ public Instagram share links open anonymously.
 | Service lock | Released as `20261201.7`. | O3: pin and reuse hash outside the lock |
 | Health counters | Released as `20261201.7`. | O4: rebuilt from saved job outcomes at startup |
 | Test images | Released as `20261201.7`. | O5: the whole suite runs in both images |
+| Hermes skills | Released as `20261201.8`. | O6: `video-capture/skills` baked into the image and loaded through `skills.external_dirs` |
 
 Steps 3–7 passed real YouTube, TikTok, and Douyin captures end to end on a throwaway copy of
 the deployment, then real TikTok and Douyin captures in production after the release. Instagram
 shipped without a live capture: its page-data fixtures are synthetic, so the first real
 Instagram link is its first live test.
 
-Open: O6. Hermes loads its skills from `/opt/data/skills` on the data volume, a third copy
-that has drifted from both repo trees (`deploy/hermes/skills` and `video-capture/skills`).
-Choosing the source of truth needs a decision; the data volume is not edited by hand.
+All review gaps are closed. Instagram has not yet captured a real post.
 
 The TikTok DNS lead had a cause after all: the first lookups in a fresh container sometimes
 fail. The gateway retries a failed lookup twice. Network isolation also exposed a Douyin
