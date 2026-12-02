@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "process_video.py"
 
@@ -877,6 +879,7 @@ class ProcessVideoTests(unittest.TestCase):
              patch.dict(os.environ, {"HERMES_AGENT_SOURCE": str(override)}):
             self.assertEqual(extractor._hermes_source_root(), override.resolve())
 
+    @unittest.skipIf(Path("/opt/hermes/.venv").is_dir(), "Hermes is installed here, so its tools always import")
     def test_hermes_import_error_names_source_and_python_interpreter(self):
         pipeline = load_script()
         extractor = pipeline._load_extractor()
