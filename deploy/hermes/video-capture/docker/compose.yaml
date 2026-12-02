@@ -35,7 +35,9 @@ services:
       - no-new-privileges:true
       # Docker's default seccomp profile plus the calls Chromium's sandbox needs
       # (see make_chromium_seccomp.py). Without it, browser captures fail to start.
-      - seccomp=./chromium-seccomp.json
+      # Absolute: Compose resolves this against the including project's folder, which
+      # differs between release.sh and ~/.hermes/deployment/compose.yaml.
+      - seccomp=${CAPTURE_SECCOMP_PROFILE:-${HOME}/Desktop/codes/second-brain-runtime/deploy/hermes/video-capture/docker/chromium-seccomp.json}
     cap_drop:
       - ALL
     logging:

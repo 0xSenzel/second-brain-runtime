@@ -249,7 +249,7 @@ class ChromiumSandboxTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertNotIn("--no-sandbox", (ROOT / "scripts" / name).read_text())
         compose = (ROOT / "docker" / "compose.yaml").read_text()
-        self.assertIn("seccomp=./chromium-seccomp.json", compose)
+        self.assertIn("/deploy/hermes/video-capture/docker/chromium-seccomp.json}", compose)
         import json
         profile = json.loads((ROOT / "docker" / "chromium-seccomp.json").read_text())
         self.assertEqual(profile["defaultAction"], "SCMP_ACT_ERRNO")
