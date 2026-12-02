@@ -192,6 +192,20 @@ To add a platform:
 Instagram needs no login: the collector opens the public share link the way a visitor's
 browser does. A post that shows a login wall fails with `blocked_access`.
 
+### Hermes skills
+
+`skills/` is the source of truth for the Hermes skills (`short-video-capture`,
+`social-video-content`, `youtube-content`, and `second-brain-knowledge-capture`). The Hermes
+image bakes it at `/opt/video-capture/skills`. On each release, `release.sh` runs
+`runtime-patch/extension/skills_install.py`, which adds that folder to `skills.external_dirs`
+with `hermes config set` and moves any local copy in `/opt/data/skills` with the same skill
+name to `/opt/data/backups/skills-shadowed-STAMP/`, because a local copy would hide the
+repository version. The release record keeps the report in `skills-install.json`. Hermes's
+curator treats external skills as read-only, so change a skill here and release it.
+
+Rolling Hermes back to an image without `/opt/video-capture/skills` also needs the moved local
+copies back from the backup folder named in `skills-install.json`.
+
 ### Error codes, queue, and health
 
 Every failed, cancelled, or expired job has an `error_code` from `scripts/capture_errors.py`

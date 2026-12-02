@@ -28,7 +28,8 @@ that analysis ran. Use existing configured transcription and vision tools as fal
 ## Capture the requested source
 
 1. Check for a retained source or job before retrying. For a durable intake receipt, copy its `item_id` verbatim into status commands; do not retype, reconstruct, or normalize it. The workflow validator requires exactly 32 lowercase hexadecimal characters, so a transcription error can look like a missing job. If validation fails, compare the ID with the receipt or `inbox.py status`. While status is `queued` or `processing`, wait briefly and recheck the same item before reading `artifacts.result`; checkpoint results can be missing or incomplete. After a terminal state, inspect component statuses as well as the overall result before drafting. Never resubmit the same message to recover a queued or processing job.
-2. For a new public TikTok or Douyin link, including a TikTok photo carousel, run `capture.py URL`.
+2. For a new public TikTok, Douyin, or Instagram link (post or Reel, no login), including a photo
+   carousel, run `capture.py URL`.
    It submits the link to the capture service, which runs the matching collector and returns a
    capture job ID. Never run `capture-post.py` or another collector yourself; the service owns them.
    The older `capture-douyin.py` and `capture-youtube.py` commands still work and do the same job.

@@ -14,6 +14,9 @@ COPY runtime-patch/plugin/ /opt/hermes/plugins/durable-video/
 # Copy the video scripts before the self-check: intake and retention import the capture
 # platform registry from them, and the self-check runs those tests.
 COPY video-capture/scripts/ /opt/video-capture/scripts/
+# Hermes skills: the repository is the source of truth. release.sh lists this folder in
+# skills.external_dirs (read-only to Hermes's curator); see extension/skills_install.py.
+COPY video-capture/skills/ /opt/video-capture/skills/
 RUN --network=none /opt/hermes/.venv/bin/python /opt/hermes-runtime/apply_runtime.py \
     && /opt/hermes/.venv/bin/python -m unittest discover -s /opt/hermes-runtime -p test_apply_runtime.py \
     && /opt/hermes/.venv/bin/python /opt/hermes-runtime/selfcheck.py
@@ -26,4 +29,5 @@ RUN --network=none cd /opt/video-capture/scripts \
     && mv capture-client-douyin.py capture-douyin.py \
     && chmod 0755 capture.py capture-douyin.py capture-youtube.py \
     && /opt/hermes/.venv/bin/python -m compileall -q . \
-    && /opt/hermes/.venv/bin/python -c 'import runtime_paths, capture_errors, capture_platforms, social_video_workflow, extract_video_info, process_video, capture_remote'
+    && /opt/hermes/.venv/bin/python -c 'import runtime_paths, capture_errors, capture_platforms, social_video_workflow, extract_video_info, process_video, capture_remote' \
+    && /opt/hermes/.venv/bin/python -c 'import sys; sys.path.insert(0, "/opt/durable-video"); import skills_install; names = skills_install.skill_names(skills_install.REPO_SKILLS); assert "short-video-capture" in names, names'

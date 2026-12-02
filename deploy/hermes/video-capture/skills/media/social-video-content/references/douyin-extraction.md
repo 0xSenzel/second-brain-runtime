@@ -7,10 +7,11 @@ Prefer a matching first-party `aweme/detail` response. A detail response for a d
 item can come from a recommendation feed; discard it. For image posts, use the ordered
 `images` list to establish the expected count and retain all URL candidates per slide.
 
-If the ordinary page omits the content, use the configured browser to render the
-canonical page and inspect embedded state and first-party responses. A crawler user agent
-may expose an SEO-rendered title, caption, or body, but this is a fallback to verify,
-not a guaranteed route. HTTP 200 and a recommendation feed do not prove successful capture.
+If the ordinary page initially shows only a loading skeleton, do not stop at the first DOM snapshot. Wait several seconds after `wait_for_load()`, then recheck `location.href`, `document.body.innerText`, video elements, and first-party resource URLs; client hydration may fetch the detail after initial render. Inspect the visible detail panel (often `[data-e2e="video-detail"]`) for the exact caption and any chapter outline. Verify the canonical route ID and any `aweme/detail` request's `aweme_id` match `POST_ID`, then cross-check creator and caption against the submitted share text. Never treat recommendations or comments as facts about the target post.
+
+A platform-provided chapter outline is not a transcript. Preserve its timestamps and label it as an outline when audio was not transcribed. A player element or `blob:` URL proves only in-browser playback, not that a verified retained media file is available for downstream analysis.
+
+A crawler user agent may expose an SEO-rendered title, caption, or body, but this is a fallback to verify, not a guaranteed route. HTTP 200 and a recommendation feed do not prove successful capture.
 
 Keep page text and media evidence distinct. A DOM image list can omit unloaded slides
 or include recommendations; record its total and post association as unverified until

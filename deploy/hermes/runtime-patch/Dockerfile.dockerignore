@@ -8,4 +8,5 @@
 !runtime-patch/extension/
 !runtime-patch/plugin/
 !video-capture/scripts/
+!video-capture/skills/
 **/__pycache__

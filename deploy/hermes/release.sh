@@ -76,7 +76,15 @@ mkdir -p "$RECORD"
   tag_rollback hermes hermes-local "$NEW_HERMES"
 } > "$RECORD/rollback-images.txt"
 
-# 5. Capture first, then the Hermes services that call it.
+# 5. Hermes loads its skills from the image (video-capture/skills). List that folder in
+# skills.external_dirs and move aside local copies that would hide it; see skills_install.py.
+docker run --rm --user hermes --env HERMES_HOME=/opt/data \
+  --mount type=volume,source=hermes-data,target=/opt/data \
+  --entrypoint /opt/hermes/.venv/bin/python "$HERMES_IMAGE_REF" /opt/durable-video/skills_install.py \
+  > "$RECORD/skills-install.json"
+cat "$RECORD/skills-install.json"
+
+# 6. Capture first, then the Hermes services that call it.
 compose up -d --no-deps --wait --wait-timeout 60 video-capture capture-gateway
 compose up -d --no-deps hermes video-worker
 

@@ -16,7 +16,7 @@ Shell variables: `DEP=~/.hermes/deployment`, `VAULT=~/Documents/second-brain`,
 | `second-brain/Dockerfile` | Image with the tagged runtime as a wheel, non-root, git installed |
 | `compose.second-brain.yaml`, `second-brain.env.example` | The `second-brain` writer service |
 | `hermes/config-snippet.yaml` | Hermes `mcp_servers` (HTTP, approver entry, stdio fallback) |
-| `hermes/skills/` | Four rewritten skills |
+| `hermes/video-capture/skills/` | Hermes skills, baked into the Hermes image and loaded through `skills.external_dirs` |
 | `hermes/cron-jobs.json` | Two cron jobs in the exact `jobs.json` record schema |
 | `hermes/approval-plugin/` | `/brain_review`, `/brain_approve`, `/brain_discard` |
 | `hermes/runtime-patch/` | Schema 4 port of the Hermes image's durable-video plugin and retention worker (see its README) |
@@ -151,19 +151,17 @@ docker cp hermes:/opt/data/config.yaml /tmp/config.live.yaml
    `deploy/hermes/config-snippet.yaml`; add `second-brain-approver` and the `plugins` block.
    Skip the approver, the plugin and `tools.exclude` if you want the model to approve in chat.
 2. Validate: `docker cp /tmp/config.live.yaml hermes:/tmp/c.yaml && docker exec hermes /opt/hermes/.venv/bin/python -c "import yaml;yaml.safe_load(open('/tmp/c.yaml'))"`
-3. Install the config, skills, plugin, and token through a helper container, so every file
+3. Install the config, plugin, and token through a helper container, so every file
    stays owned by `hermes` (`docker cp` can leave files owned by root, which the gateway
-   cannot read). Stage the files in `$STAGE` first: `config.yaml`, `skills/` from
-   `deploy/hermes/skills`, `plugin/` from `deploy/hermes/approval-plugin`, and a copy of
-   `$DEP/second-brain.env`:
+   cannot read). Skills are not installed here: they ship in the Hermes image, and
+   `release.sh` points Hermes at them. Stage the files in `$STAGE` first: `config.yaml`,
+   `plugin/` from `deploy/hermes/approval-plugin`, and a copy of `$DEP/second-brain.env`:
 
    ```bash
    docker run --rm --user root --entrypoint sh -v hermes-data:/d -v $STAGE:/stage:ro \
      hermes-local:durable-video-20261115.1 -c '
    install -o hermes -g hermes -m 640 /stage/config.yaml /d/config.yaml
    grep -q "^SECOND_BRAIN_HTTP_TOKEN=" /d/.env || grep "^SECOND_BRAIN_HTTP_TOKEN=" /stage/second-brain.env >> /d/.env
-   for s in media/social-video-content media/youtube-content note-taking/second-brain-knowledge-capture personal/short-video-capture; do
-     cp -R /stage/skills/$s/. /d/skills/$s/; chown -R hermes:hermes /d/skills/$s; done
    cp -R /stage/plugin /d/plugins/second-brain-approval; chown -R hermes:hermes /d/plugins/second-brain-approval'
    rm -rf $STAGE
    ```
