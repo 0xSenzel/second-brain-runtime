@@ -100,7 +100,8 @@ services:
     cap_drop:
       - ALL
     healthcheck:
-      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import json,os; from pathlib import Path; p=json.loads(Path('/opt/data/durable-video/heartbeat.json').read_text()); os.kill(p['pid'],0)"]
+      # The process exists and its loop wrote a heartbeat in the last two minutes.
+      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import json,os,time; from pathlib import Path; p=json.loads(Path('/opt/data/durable-video/heartbeat.json').read_text()); os.kill(p['pid'],0); assert time.time()-p['at']<120, 'stale heartbeat'"]
       interval: 30s
       timeout: 5s
       retries: 3

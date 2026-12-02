@@ -146,6 +146,46 @@ def capture_ready():
         return False
 
 
+class BatchRunner:
+    """Runs workflow batches on one background thread so the loop keeps intake and heartbeat going.
+
+    A batch can hold a one-hour capture plus analysis. At most one batch runs at a time; a
+    failure is recorded in worker-error.json like a loop failure.
+    """
+
+    def __init__(self, store):
+        self.store = store
+        self.thread = None
+
+    @property
+    def running(self) -> bool:
+        return self.thread is not None and self.thread.is_alive()
+
+    def _run(self, workflow, backend):
+        try:
+            workflow.run_pending(backend, limit=2)
+        except Exception as exc:
+            detail = sanitize_error(str(exc))
+            atomic_json(self.store.root / "worker-error.json", {"at": time.time(), "error_type": type(exc).__name__,
+                                                                 "error": detail, "where": "batch"})
+            print(f"durable-video batch failed: {type(exc).__name__}" + (f": {detail}" if detail else ""), flush=True)
+
+    def start(self, workflow, backend, *, wait=False) -> bool:
+        """Start a batch unless one is running. ``wait`` runs it to the end (one-shot mode)."""
+        if self.running:
+            return False
+        self.thread = threading.Thread(target=self._run, args=(workflow, backend), daemon=True, name="workflow-batch")
+        self.thread.start()
+        if wait:
+            self.thread.join()
+        return True
+
+    def stop(self, timeout=50):
+        """Give a running batch time to reach a durable state before the process exits."""
+        if self.running:
+            self.thread.join(timeout)
+
+
 def run(home: Path, vault: Path, *, once=False, dry_run=False):
     store = Inbox(home)
     module, workflow = load_workflow(home)
@@ -158,6 +198,7 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
         except BlockingIOError:
             raise RuntimeError("durable video worker is already running") from None
         daemon = None
+        batches = BatchRunner(store)
         next_prune = 0.0
         while not stop.is_set():
             try:
@@ -172,8 +213,8 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
                     except BlockingIOError:
                         daemon.close()
                         daemon = None
-                if daemon is not None and not dry_run and capture_ready():
-                    workflow.run_pending(CaptureResumeBackend(module.Runtime()), limit=2)
+                if daemon is not None and not dry_run and not batches.running and capture_ready():
+                    batches.start(workflow, CaptureResumeBackend(module.Runtime()), wait=once)
                 if not dry_run:
                     store.inventory(workflow)
                 request = store.root / "maintenance-request.json"
@@ -183,7 +224,8 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
                     request.unlink(missing_ok=True)
                     next_prune = time.monotonic() + 3600
                 beat = {"at": time.time(), "pid": os.getpid(),
-                        "owns_workflow_worker": daemon is not None, "requests": len(store.requests()),
+                        "owns_workflow_worker": daemon is not None, "batch_running": batches.running,
+                        "requests": len(store.requests()),
                         "jobs": len(store.jobs())}
                 try:
                     beat["outcomes"], beat["alerts"] = workflow_outcomes(workflow.items())
@@ -199,6 +241,7 @@ def run(home: Path, vault: Path, *, once=False, dry_run=False):
             if once:
                 break
             stop.wait(5)
+        batches.stop()
         if daemon is not None:
             daemon.close()
 

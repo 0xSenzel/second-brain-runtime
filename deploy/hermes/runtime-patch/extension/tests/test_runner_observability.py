@@ -1,5 +1,6 @@
 """Heartbeat outcomes and alerts, sanitized worker errors, and code-based capture recovery."""
 import json
+import time
 from pathlib import Path
 import sys
 import tempfile
@@ -108,6 +109,52 @@ class RunLoopTests(unittest.TestCase):
         beat = json.loads((state / "heartbeat.json").read_text())
         self.assertEqual((beat["outcomes"], beat["alerts"]), ({}, []))
         self.assertIn("bad item.json", beat["outcomes_error"])
+
+
+class BatchRunnerTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile, threading, types
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = types.SimpleNamespace(root=Path(tmp.name))
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+
+    def slow_workflow(self):
+        release = self.release
+
+        class Workflow:
+            calls = 0
+
+            def run_pending(self, backend, limit=2):
+                Workflow.calls += 1
+                release.wait(5)
+        return Workflow()
+
+    def test_a_long_batch_does_not_block_the_loop_and_never_overlaps(self):
+        batches = runner.BatchRunner(self.store)
+        workflow = self.slow_workflow()
+        started = time.monotonic()
+        self.assertTrue(batches.start(workflow, object()))
+        self.assertLess(time.monotonic() - started, 1)  # the loop goes on to heartbeat and intake
+        self.assertTrue(batches.running)
+        # Must fail: a second batch never starts while one runs.
+        self.assertFalse(batches.start(workflow, object()))
+        self.release.set()
+        batches.stop(timeout=5)
+        self.assertFalse(batches.running)
+        self.assertEqual(type(workflow).calls, 1)
+
+    def test_a_failed_batch_is_recorded_like_a_loop_failure(self):
+        class Broken:
+            def run_pending(self, backend, limit=2):
+                raise RuntimeError("fetch https://cdn.example.com/x?token=secret failed")
+        batches = runner.BatchRunner(self.store)
+        with patch("builtins.print"):
+            batches.start(Broken(), object(), wait=True)
+        error = json.loads((self.store.root / "worker-error.json").read_text())
+        self.assertEqual((error["where"], error["error_type"]), ("batch", "RuntimeError"))
+        self.assertNotIn("secret", error["error"])
 
 
 class RecaptureCodeTests(unittest.TestCase):
